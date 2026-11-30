@@ -2,28 +2,29 @@ import json
 import os
 import re
 import time
+import urllib.parse
 from datetime import datetime, timedelta
 import requests
 from playwright.sync_api import sync_playwright
 
-# কনফিগারেশন
+# নতুন কনফিগারেশন
 BLURT_USER = "aburihan1"
 SEREY_USER = os.environ.get("SEREY_USERNAME", "raihan123")
 SEREY_PASSWORD = os.environ.get("SEREY_POSTING_KEY")
 
 BLURT_NODES = [
-    "https://rpc.blurt.blog",
     "https://rpc.beblurt.com",
+    "https://blurt-rpc.saboin.com",
     "https://blurtrpc.dagobert.uk",
 ]
 
 DATA_FILE = "automation_data.json"
-MAX_DAILY_POSTS = 2
+MAX_DAILY_POSTS = 10
 DAY_IN_SECONDS = 72000
 
 BASE_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
-    "Accept": "application/json, text/plain, */*",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
 }
 
 
@@ -56,19 +57,10 @@ def save_data(data):
 
 def fetch_blurt_posts(posted_set):
     print("📡 ব্লার্ট লাইভ নোড থেকে পোস্ট খোঁজা হচ্ছে...", flush=True)
-    one_year_ago = datetime.utcnow() - timedelta(days=365)
-    before_date = one_year_ago.strftime("%Y-%m-%dT%H:%M:%S")
-
     posts = blurt_call(
-        "condenser_api.get_discussions_by_author_before_date",
-        [BLURT_USER, "", before_date, 100],
+        "condenser_api.get_discussions_by_blog",
+        [{"tag": BLURT_USER, "limit": 20}],
     )
-
-    if not posts:
-        posts = blurt_call(
-            "condenser_api.get_discussions_by_blog",
-            [{"tag": BLURT_USER, "limit": 100}],
-        )
 
     if posts:
         new_permlinks = []
@@ -121,7 +113,6 @@ def dismiss_welcome_banner(page):
 
 
 def handle_login_modal(page):
-    """Log In মোডাল এলে ইউজারনেম ও পাসওয়ার্ড দিয়ে সাইন-ইন নিশ্চিত করা"""
     try:
         user_input = page.get_by_placeholder("Username")
         pass_input = page.get_by_placeholder("Private Key or Password")
@@ -136,15 +127,12 @@ def handle_login_modal(page):
             pass_input.fill(SEREY_PASSWORD)
             time.sleep(0.5)
 
-            # নীল রঙের আসল Log In বাটনে ক্লিক
-            print("🚀 নীল 'Log In' বাটনে ক্লিক করা হচ্ছে...", flush=True)
             login_btn = page.get_by_role("button", name="Log In", exact=True)
             if login_btn.count() > 0 and login_btn.is_visible():
                 login_btn.click(force=True)
             else:
                 pass_input.press("Enter")
 
-            print("⏳ লগইন সম্পন্ন ও মোডাল বন্ধ হওয়ার অপেক্ষা...", flush=True)
             try:
                 page.wait_for_selector("input[placeholder='Username']", state="hidden", timeout=15000)
                 print("✅ লগইন মোডাল সফলভাবে বন্ধ হয়েছে!", flush=True)
@@ -157,12 +145,117 @@ def handle_login_modal(page):
     return False
 
 
-def post_with_browser(title, body):
+def make_safe_image_url(url):
+    """উইকিমিডিয়া বা যেকোনো ব্লক করা ছবিকে ফ্রি গ্লোবাল প্রক্সির মাধ্যমে বাইপাস করা"""
+    if "wikimedia.org" in url or "picsum.photos" in url:
+        return f"https://wsrv.nl/?url={urllib.parse.quote(url)}"
+    return url
+
+
+def convert_markdown_to_serey_html(raw_body):
+    """সব ছবি যেন ১০০% লোড হয় তার জন্য অপ্টিমাইজড HTML এ রূপান্তর"""
+    def replace_img(match):
+        raw_url = match.group(1).strip()
+        safe_url = make_safe_image_url(raw_url)
+        return f'<p style="text-align: center;"><img src="{safe_url}" style="max-width: 100%; border-radius: 8px;" /></p>'
+
+    body = re.sub(
+        r'!\[.*?\]\s*\(\s*(https?://[^\s\)]+)\s*\)',
+        replace_img,
+        raw_body,
+        flags=re.DOTALL
+    )
+
+    paragraphs = body.split("\n\n")
+    html_parts = []
+    for p in paragraphs:
+        p_clean = p.strip()
+        if not p_clean:
+            continue
+        if "<img" in p_clean:
+            html_parts.append(p_clean)
+        elif p_clean.startswith("## "):
+            html_parts.append(f"<h2>{p_clean[3:]}</h2>")
+        elif p_clean.startswith("# "):
+            html_parts.append(f"<h1>{p_clean[2:]}</h1>")
+        else:
+            html_parts.append(f"<p>{p_clean.replace(chr(10), '<br/>')}</p>")
+
+    return "".join(html_parts)
+
+
+def download_safe_image(img_url, target_path):
+    """যেকোনো সাইট থেকে ছবি ডাউনলোড নিশ্চিত করা"""
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+        "Referer": "https://commons.wikimedia.org/",
+    }
+    try:
+        r = requests.get(img_url, headers=headers, timeout=15)
+        if r.status_code == 200 and len(r.content) > 1000:
+            with open(target_path, "wb") as f:
+                f.write(r.content)
+            print(f"✅ ছবি ডাউনলোড সফল ({len(r.content)} bytes)", flush=True)
+            return True
+    except Exception:
+        pass
+
+    try:
+        proxy_url = make_safe_image_url(img_url)
+        r = requests.get(proxy_url, timeout=15)
+        if r.status_code == 200 and len(r.content) > 1000:
+            with open(target_path, "wb") as f:
+                f.write(r.content)
+            print(f"✅ প্রক্সি দিয়ে ছবি ডাউনলোড সফল ({len(r.content)} bytes)", flush=True)
+            return True
+    except Exception:
+        pass
+
+    fallback_url = "https://images.unsplash.com/photo-1509391365360-2e959784a276?w=1200&auto=format&fit=crop&q=80"
+    try:
+        r = requests.get(fallback_url, timeout=15)
+        if r.status_code == 200:
+            with open(target_path, "wb") as f:
+                f.write(r.content)
+            print("✅ ব্যাকআপ ছবি প্রস্তুত!", flush=True)
+            return True
+    except Exception:
+        pass
+
+    return False
+
+
+def find_first_image_url(post_info, body):
+    md_match = re.search(r'!\[.*?\]\s*\(\s*([^\s\)\"\']+)\s*\)', body, re.DOTALL)
+    if md_match:
+        url = md_match.group(1).strip()
+        if url.startswith("http"):
+            return url
+
+    html_match = re.search(r'<img[^>]+src=["\'](https?://[^"\']+)["\']', body, re.IGNORECASE)
+    if html_match:
+        return html_match.group(1).strip()
+
+    try:
+        meta_str = post_info.get("json_metadata", "{}")
+        meta = json.loads(meta_str) if isinstance(meta_str, str) else meta_str
+        images = meta.get("image", [])
+        if images and len(images) > 0 and images[0].startswith("http"):
+            return images[0]
+    except Exception:
+        pass
+
+    return "https://images.unsplash.com/photo-1509391365360-2e959784a276?w=1200&auto=format&fit=crop&q=80"
+
+
+def post_with_browser(title, body, thumbnail_url):
     print("🌐 ভার্চুয়াল ক্রোম ব্রাউজার চালু করা হচ্ছে...", flush=True)
 
-    formatted_body = body
-    if not ("<p>" in formatted_body or "<div>" in formatted_body):
-        formatted_body = f"<p>{body.replace(chr(10) + chr(10), '</p><p>').replace(chr(10), '<br/>')}</p>"
+    thumb_file_path = os.path.abspath("temp_final_thumbnail.jpg")
+    print(f"📥 থাম্বনেইল ডাউনলোড প্রক্রিয়া শুরু: {thumbnail_url}", flush=True)
+    download_success = download_safe_image(thumbnail_url, thumb_file_path)
+
+    formatted_body = convert_markdown_to_serey_html(body)
 
     with sync_playwright() as p:
         browser = p.chromium.launch(
@@ -189,14 +282,12 @@ def post_with_browser(title, body):
         page = context.new_page()
 
         try:
-            # ধাপ ১: সরাসরি পোস্ট লেখার পেজে যাওয়া
             print("✍️ পোস্ট লেখার পেজে যাওয়া হচ্ছে (/write/new)...", flush=True)
             page.goto("https://bengali.serey.io/write/new", timeout=45000, wait_until="domcontentloaded")
             time.sleep(3)
 
             dismiss_welcome_banner(page)
 
-            # যদি পেজের উপরে 'Sign up / Log in' থাকে
             try:
                 header_login = page.get_by_text("Sign up / Log in", exact=True)
                 if header_login.count() > 0 and header_login.is_visible():
@@ -206,13 +297,11 @@ def post_with_browser(title, body):
             except Exception:
                 pass
 
-            # ধাপ ২: এডিটর ও ফর্ম লোড হওয়া পর্যন্ত অপেক্ষা
             print("⏳ এডিটর এবং ফর্ম লোড হওয়ার অপেক্ষা করা হচ্ছে...", flush=True)
             page.wait_for_selector(".ql-editor, div[contenteditable='true']", state="visible", timeout=30000)
-            page.wait_for_selector("textarea[name='title'], input[name='title'], textarea[placeholder*='itle' i], input[placeholder*='itle' i]", state="visible", timeout=30000)
             time.sleep(1)
 
-            # টাইটেল বসানো
+            # ১. টাইটেল বসানো
             print("✍️ টাইটেল বসানো হচ্ছে...", flush=True)
             title_input = page.locator("textarea[name='title'], input[name='title'], textarea[placeholder*='itle' i], input[placeholder*='itle' i]").first
             title_input.scroll_into_view_if_needed()
@@ -220,8 +309,40 @@ def post_with_browser(title, body):
             title_input.fill(title, force=True)
             time.sleep(1)
 
-            # এডিটরে বডি বসানো
-            print("✍️ ব্লগের কন্টেন্ট বসানো হচ্ছে...", flush=True)
+            # ২. থাম্বনেইল বক্সে আসল কভার ছবি আপলোড
+            if download_success and os.path.exists(thumb_file_path):
+                print("🖼️ Serey-এর কভার থাম্বনেইল বক্সে সরাসরি ছবি আপলোড করা হচ্ছে...", flush=True)
+                thumb_uploaded = False
+
+                # পদ্ধতি ক: সরাসরি Thumbnail Add বক্সটিতে ক্লিক করে ফাইল পাঠানো
+                try:
+                    with page.expect_file_chooser(timeout=6000) as fc_info:
+                        add_btn = page.locator("div:has-text('Thumbnail')").locator("..").locator("text=Add").first
+                        if not add_btn.is_visible():
+                            add_btn = page.locator("text='Add'").first
+                        add_btn.click(force=True)
+                    file_chooser = fc_info.value
+                    file_chooser.set_files(thumb_file_path)
+                    thumb_uploaded = True
+                    print("✅ FileChooser দিয়ে কভার থাম্বনেইল সফলভাবে পাঠানো হয়েছে!", flush=True)
+                except Exception as e:
+                    print(f"FileChooser ট্রাই নোটিশ: {e}", flush=True)
+
+                # পদ্ধতি খ: Thumbnail কার্ডের ভেতরের file input এ ফাইল দেওয়া
+                if not thumb_uploaded:
+                    try:
+                        thumb_input = page.locator("div:has-text('Thumbnail') input[type='file'], [class*='thumbnail'] input[type='file']").first
+                        if thumb_input.count() > 0:
+                            thumb_input.set_input_files(thumb_file_path)
+                            print("✅ Thumbnail কার্ড ইনপুটে ফাইল সেট সম্পন্ন!", flush=True)
+                    except Exception as e:
+                        print(f"কার্ড ইনপুট নোটিশ: {e}", flush=True)
+
+                print("⏳ থাম্বনেইল ক্লাউডে প্রসেস ও প্রিভিউ হওয়ার অপেক্ষা (১২ সেকেন্ড)...", flush=True)
+                time.sleep(12)
+
+            # ৩. এডিটরে কন্টেন্ট ও ছবি বসানো
+            print("✍️ ব্লগের আসল ছবি ও কন্টেন্ট বসানো হচ্ছে...", flush=True)
             editor = page.locator(".ql-editor, div[contenteditable='true']").first
             editor.scroll_into_view_if_needed()
             editor.click(force=True)
@@ -235,9 +356,9 @@ def post_with_browser(title, body):
                 }""",
                 [".ql-editor", formatted_body]
             )
-            time.sleep(2)
+            time.sleep(3)
 
-            # ধাপ ৩: নিচে স্ক্রোল করে প্রথম Publish বাটনে ক্লিক
+            # ৪. প্রথম Publish বাটনে ক্লিক
             print("🚀 প্রথম Publish বাটনে ক্লিক করা হচ্ছে...", flush=True)
             page.evaluate(
                 """() => {
@@ -249,7 +370,6 @@ def post_with_browser(title, body):
             )
             time.sleep(3)
 
-            # যদি লগইন মোডাল সামনে আসে
             logged_in_now = handle_login_modal(page)
             if logged_in_now:
                 print("🚀 লগইন শেষে আবার Publish বাটনে ক্লিক করা হচ্ছে...", flush=True)
@@ -263,8 +383,8 @@ def post_with_browser(title, body):
                 )
                 time.sleep(3)
 
-            # ধাপ ৪: স্ক্রিনশট ১ এর 'Preparing to publish' মোডাল শেষ হওয়া পর্যন্ত অপেক্ষা (ইমেজ আপলোড ফিক্স)
-            print("⏳ 'Preparing to publish' ইমেজ আপলোড শেষ হওয়ার অপেক্ষা করা হচ্ছে...", flush=True)
+            # ৫. 'Preparing to publish' মোডাল শেষ হওয়া পর্যন্ত অপেক্ষা
+            print("⏳ 'Preparing to publish' প্রসেসিং শেষ হওয়ার অপেক্ষা...", flush=True)
             try:
                 page.wait_for_selector("text='Preparing to publish'", state="detached", timeout=40000)
                 print("✅ ইমেজ প্রসেসিং ও প্রিপেয়ারিং সম্পন্ন হয়েছে!", flush=True)
@@ -272,13 +392,12 @@ def post_with_browser(title, body):
                 pass
             time.sleep(2)
 
-            # ধাপ ৫: ক্যাটাগরি মোডাল পপ-আপের ফাইনাল নীল Publish বাটনে ক্লিক
+            # ৬. ক্যাটাগরি মোডালের ফাইনাল নীল Publish বাটনে ক্লিক
             cat_publish_btn = page.locator("div[role='dialog'] button:has-text('Publish'), .ant-modal button:has-text('Publish')").last
             if cat_publish_btn.count() > 0 and cat_publish_btn.is_visible():
                 print("🎯 ক্যাটাগরি মোডালের ফাইনাল নীল Publish বাটনে ক্লিক করা হচ্ছে...", flush=True)
                 cat_publish_btn.click(force=True)
             else:
-                # ফলব্যাক ক্লিক
                 page.evaluate("""() => {
                     const modal = document.querySelector('div[role="dialog"], .ant-modal');
                     if (modal) {
@@ -289,19 +408,17 @@ def post_with_browser(title, body):
                 }""")
 
             # সাবমিটের পর পেজ আপডেট ও স্ক্রিনশট
-            print("⏳ পোস্ট লাইভ হওয়া ও রিডাইরেক্টের অপেক্ষা করা হচ্ছে...", flush=True)
+            print("⏳ পোস্ট লাইভ হওয়ার অপেক্ষা করা হচ্ছে...", flush=True)
             for wait_round in range(1, 8):
                 time.sleep(3)
                 current_url = page.url.lower()
 
-                # যদি প্রোফাইল পেজে রিডাইরেক্ট হয়ে যায়
                 if f"/authors/{SEREY_USER.lower()}" in current_url and "write" not in current_url:
                     print(f"🎉🎉 ব্রাউজার সফলভাবে পোস্ট পেজে রিডাইরেক্ট হয়েছে: {title}", flush=True)
                     page.screenshot(path="serey_post_result.png")
                     browser.close()
                     return True
 
-                # সরাসরি প্রোফাইল ডাটাবেজে পোস্ট চেক
                 if is_post_live_on_serey(title):
                     print(f"🎉🎉 পোস্টটি ১০০% নিশ্চিতভাবে সেরি প্রোফাইলে লাইভ পাওয়া গেছে: {title}", flush=True)
                     page.screenshot(path="serey_post_result.png")
@@ -311,7 +428,6 @@ def post_with_browser(title, body):
                 print(f"অপেক্ষা করা হচ্ছে ({wait_round}/7)...", flush=True)
 
             page.screenshot(path="serey_post_result.png")
-            print("সতর্কতা: পোস্ট সম্পন্ন হয়েছে, স্ক্রিনশট সংরক্ষণ করা হয়েছে।", flush=True)
         except Exception as e:
             print(f"❌ ব্রাউজার অটোমেশন এরর: {e}", flush=True)
             try:
@@ -320,6 +436,11 @@ def post_with_browser(title, body):
                 pass
         finally:
             browser.close()
+            if os.path.exists(thumb_file_path):
+                try:
+                    os.remove(thumb_file_path)
+                except Exception:
+                    pass
 
     return False
 
@@ -360,8 +481,12 @@ def main():
     title = post_info.get("title", "")
     body = post_info.get("body", "")
 
-    print(f"\nপ্রসেস করা হচ্ছে: {title}")
-    success = post_with_browser(title, body)
+    first_image_url = find_first_image_url(post_info, body)
+
+    print(f"\nপ্রসেস করা হচ্ছে: {title}", flush=True)
+    print(f"🖼️ পোস্টের প্রথম ছবি (থাম্বনেইল): {first_image_url}", flush=True)
+
+    success = post_with_browser(title, body, first_image_url)
 
     if success:
         data.setdefault("posted", []).append(permlink_to_post)
@@ -376,4 +501,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-    
