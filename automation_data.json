@@ -1,6 +1,5 @@
 {
   "queue": [
-    "my-new-achievement-in-splinterlands",
     "wave-brood-card-purchase-another",
     "buying-coastal-sentry-from-splinterlands",
     "arkemis-the-bear-card-purchase",
@@ -103,11 +102,13 @@
     "grasshawks",
     "iambrix",
     "oriental-forest-lizards",
-    "a-memorable-day-in-my"
+    "a-memorable-day-in-my",
+    "my-new-achievement-in-splinterlands"
   ],
   "timestamps": [
     1796050035.9745505,
     1796059842.5945725,
-    1796106146.0697758
+    1796106146.0697758,
+    1796112395.6543386
   ]
 }
