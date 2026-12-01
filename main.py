@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 import requests
 from playwright.sync_api import sync_playwright
 
-# নতুন কনফিগারেশন
+# কনফিগারেশন
 BLURT_USER = "aburihan1"
 SEREY_USER = os.environ.get("SEREY_USERNAME", "raihan123")
 SEREY_PASSWORD = os.environ.get("SEREY_POSTING_KEY")
@@ -146,14 +146,12 @@ def handle_login_modal(page):
 
 
 def make_safe_image_url(url):
-    """উইকিমিডিয়া বা যেকোনো ব্লক করা ছবিকে ফ্রি গ্লোবাল প্রক্সির মাধ্যমে বাইপাস করা"""
     if "wikimedia.org" in url or "picsum.photos" in url:
         return f"https://wsrv.nl/?url={urllib.parse.quote(url)}"
     return url
 
 
 def convert_markdown_to_serey_html(raw_body):
-    """সব ছবি যেন ১০০% লোড হয় তার জন্য অপ্টিমাইজড HTML এ রূপান্তর"""
     def replace_img(match):
         raw_url = match.group(1).strip()
         safe_url = make_safe_image_url(raw_url)
@@ -185,7 +183,6 @@ def convert_markdown_to_serey_html(raw_body):
 
 
 def download_safe_image(img_url, target_path):
-    """যেকোনো সাইট থেকে ছবি ডাউনলোড নিশ্চিত করা"""
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
         "Referer": "https://commons.wikimedia.org/",
@@ -226,16 +223,19 @@ def download_safe_image(img_url, target_path):
 
 
 def find_first_image_url(post_info, body):
+    # ১. Markdown লিঙ্ক
     md_match = re.search(r'!\[.*?\]\s*\(\s*([^\s\)\"\']+)\s*\)', body, re.DOTALL)
     if md_match:
         url = md_match.group(1).strip()
         if url.startswith("http"):
             return url
 
+    # ২. HTML লিঙ্ক
     html_match = re.search(r'<img[^>]+src=["\'](https?://[^"\']+)["\']', body, re.IGNORECASE)
     if html_match:
         return html_match.group(1).strip()
 
+    # ৩. json_metadata
     try:
         meta_str = post_info.get("json_metadata", "{}")
         meta = json.loads(meta_str) if isinstance(meta_str, str) else meta_str
@@ -309,37 +309,48 @@ def post_with_browser(title, body, thumbnail_url):
             title_input.fill(title, force=True)
             time.sleep(1)
 
-            # ২. থাম্বনেইল বক্সে আসল কভার ছবি আপলোড
+            # ২. থাম্বনেইল ছবি আপলোড (Thumbnail [Add] Box) - নিখুঁত সমাধান
             if download_success and os.path.exists(thumb_file_path):
-                print("🖼️ Serey-এর কভার থাম্বনেইল বক্সে সরাসরি ছবি আপলোড করা হচ্ছে...", flush=True)
+                print("🖼️ Serey-এর কভার থাম্বনেইল বক্সে ছবি আপলোড করা হচ্ছে...", flush=True)
                 thumb_uploaded = False
 
-                # পদ্ধতি ক: সরাসরি Thumbnail Add বক্সটিতে ক্লিক করে ফাইল পাঠানো
+                # পদ্ধতি ক: FileChooser দিয়ে সরাসরি Thumbnail Add বাটনে ক্লিক
                 try:
-                    with page.expect_file_chooser(timeout=6000) as fc_info:
-                        add_btn = page.locator("div:has-text('Thumbnail')").locator("..").locator("text=Add").first
-                        if not add_btn.is_visible():
-                            add_btn = page.locator("text='Add'").first
-                        add_btn.click(force=True)
+                    with page.expect_file_chooser(timeout=4000) as fc_info:
+                        # Thumbnail লেখার পাশের কার্ড বা Add বাটন
+                        add_elem = page.locator("div:has-text('Thumbnail')").locator("..").locator(".ant-upload, text='Add'").first
+                        if not add_elem.is_visible():
+                            add_elem = page.locator("text='Add'").first
+                        add_elem.click(force=True)
                     file_chooser = fc_info.value
                     file_chooser.set_files(thumb_file_path)
                     thumb_uploaded = True
-                    print("✅ FileChooser দিয়ে কভার থাম্বনেইল সফলভাবে পাঠানো হয়েছে!", flush=True)
+                    print("✅ FileChooser দিয়ে থাম্বনেইল ফাইলে সফলভাবে পাঠানো হয়েছে!", flush=True)
                 except Exception as e:
                     print(f"FileChooser ট্রাই নোটিশ: {e}", flush=True)
 
-                # পদ্ধতি খ: Thumbnail কার্ডের ভেতরের file input এ ফাইল দেওয়া
+                # পদ্ধতি খ: Thumbnail এলাকার নির্দিষ্ট input[type='file']-এ ইভেন্টসহ ফাইল দেওয়া
                 if not thumb_uploaded:
                     try:
-                        thumb_input = page.locator("div:has-text('Thumbnail') input[type='file'], [class*='thumbnail'] input[type='file']").first
-                        if thumb_input.count() > 0:
-                            thumb_input.set_input_files(thumb_file_path)
-                            print("✅ Thumbnail কার্ড ইনপুটে ফাইল সেট সম্পন্ন!", flush=True)
+                        # Thumbnail কার্ডের ভেতরের নির্দিষ্ট ফাইল ইনপুট
+                        thumb_inputs = page.locator("div:has-text('Thumbnail') input[type='file'], .ant-upload input[type='file']")
+                        if thumb_inputs.count() > 0:
+                            target_input = thumb_inputs.first
+                            target_input.set_input_files(thumb_file_path)
+                            page.evaluate("""() => {
+                                const inputs = document.querySelectorAll("input[type='file']");
+                                inputs.forEach(inp => {
+                                    inp.dispatchEvent(new Event('change', { bubbles: true }));
+                                    inp.dispatchEvent(new Event('input', { bubbles: true }));
+                                });
+                            }""")
+                            print("✅ JavaScript ইভেন্ট সহ থাম্বনেইল ইনপুট ফায়ার করা হয়েছে!", flush=True)
                     except Exception as e:
-                        print(f"কার্ড ইনপুট নোটিশ: {e}", flush=True)
+                        print(f"ইনপুট নোটিশ: {e}", flush=True)
 
-                print("⏳ থাম্বনেইল ক্লাউডে প্রসেস ও প্রিভিউ হওয়ার অপেক্ষা (১২ সেকেন্ড)...", flush=True)
-                time.sleep(12)
+                # থাম্বনেইল আপলোড ও প্রিভিউ আসার পর্যাপ্ত সময় দেওয়া
+                print("⏳ থাম্বনেইল ক্লাউডে সেভ ও প্রিভিউ হওয়ার অপেক্ষা (১৫ সেকেন্ড)...", flush=True)
+                time.sleep(15)
 
             # ৩. এডিটরে কন্টেন্ট ও ছবি বসানো
             print("✍️ ব্লগের আসল ছবি ও কন্টেন্ট বসানো হচ্ছে...", flush=True)
@@ -368,7 +379,7 @@ def post_with_browser(title, body, thumbnail_url):
                     if (pubBtn) pubBtn.click();
                 }"""
             )
-            time.sleep(3)
+            time.sleep(4)
 
             logged_in_now = handle_login_modal(page)
             if logged_in_now:
