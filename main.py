@@ -160,24 +160,17 @@ def clear_welcome_banner(page):
 
 def perform_serey_login(page):
     """১০০% নিশ্চিতভাবে সাইন-ইন সম্পন্ন করা"""
-    print(f"🔑 @{SEREY_USER} হিসেবে লগইন নিশ্চিত করা হচ্ছে...", flush=True)
-
-    # যদি অলরেডি লগইন থাকে
     if page.locator("text=/Sign up.*Log in/i").count() == 0:
-        print(f"✅ ইতোমধ্যে @{SEREY_USER} লগইন অবস্থায় আছে!", flush=True)
         return True
 
-    # ১. উপরের 'Sign up / Log in' বাটনে ক্লিক করা
     try:
         login_trigger = page.locator("text=/Sign up.*Log in/i").first
         if login_trigger.is_visible():
-            print("👉 'Sign up / Log in' বাটনে ক্লিক করা হচ্ছে...", flush=True)
             login_trigger.click(force=True)
             time.sleep(2)
-    except Exception as e:
-        print(f"লগইন বাটন ক্লিক নোটিশ: {e}", flush=True)
+    except Exception:
+        pass
 
-    # ২. ইউজারনেম ও পাসওয়ার্ড পূরণ
     try:
         user_input = page.locator(
             "input[placeholder='Username'], input[placeholder*='sername' i]"
@@ -187,10 +180,6 @@ def perform_serey_login(page):
         ).first
 
         if user_input.is_visible() and pass_input.is_visible():
-            print(
-                f"✍️ ইউজারনেম (@{SEREY_USER}) ও পাসওয়ার্ড বসানো হচ্ছে...",
-                flush=True,
-            )
             user_input.click(force=True)
             user_input.fill(SEREY_USER, force=True)
             time.sleep(0.5)
@@ -199,7 +188,6 @@ def perform_serey_login(page):
             pass_input.fill(SEREY_PASSWORD, force=True)
             time.sleep(0.5)
 
-            # নীল 'Log in' বাটন ক্লিক ও Enter প্রেস
             blue_login = page.locator(
                 ".ant-modal button:has-text('Log in'):not(:has-text('phrase')),"
                 " [role='dialog']"
@@ -210,22 +198,13 @@ def perform_serey_login(page):
                 blue_login.click(force=True)
             pass_input.press("Enter")
 
-            # ৩. লগইন হওয়া নিশ্চিত করতে অপেক্ষা
-            print("⏳ লগইন নিশ্চিত হওয়ার অপেক্ষা করা হচ্ছে...", flush=True)
             for _ in range(12):
                 time.sleep(1)
                 if page.locator("text=/Sign up.*Log in/i").count() == 0:
-                    print(
-                        f"✅ অভিনন্দন! @{SEREY_USER} সফলভাবে লগইন হয়েছে!",
-                        flush=True,
-                    )
                     return True
-
-            print("লগইন রিকোয়েস্ট পাঠানো হয়েছে।", flush=True)
             return True
-    except Exception as e:
-        print(f"লগইন মোডাল পূরণ নোটিশ: {e}", flush=True)
-
+    except Exception:
+        pass
     return False
 
 
@@ -333,6 +312,78 @@ def find_first_image_url(post_info, body):
     return "https://images.unsplash.com/photo-1509391365360-2e959784a276?w=1200&auto=format&fit=crop&q=80"
 
 
+def handle_category_modal(page):
+    """স্ক্রিনশটের 'Please choose category' মোডালটি স্বয়ংক্রিয়ভাবে পূরণ করা"""
+    print(
+        "📂 স্ক্রিনশটের 'Please choose category' মোডাল প্রসেস করা হচ্ছে...",
+        flush=True,
+    )
+    try:
+        # ১. * CATEGORY ড্রপডাউনে ক্লিক করা
+        cat_select = page.locator(
+            ".ant-modal .ant-select, [role='dialog'] .ant-select,"
+            " text='Select category'"
+        ).first
+        if cat_select.is_visible():
+            cat_select.click(force=True)
+            time.sleep(1)
+
+            # অপশন ক্লিক করা (Gaming, Sports বা প্রথম অপশন)
+            opt = page.locator(
+                ".ant-select-item-option:visible, [role='option']:visible"
+            ).first
+            if opt.count() > 0 and opt.is_visible():
+                opt.click(force=True)
+                print("✅ * CATEGORY ড্রপডাউন সিলেক্ট হয়েছে!", flush=True)
+            else:
+                page.keyboard.press("ArrowDown")
+                page.keyboard.press("Enter")
+            time.sleep(1)
+
+        # ২. SUB CATEGORY থাকলে তা সিলেক্ট করা
+        sub_select = page.locator(
+            "text='Select sub category', .ant-modal .ant-select"
+        ).nth(1)
+        if sub_select.count() > 0 and sub_select.is_visible():
+            sub_select.click(force=True)
+            time.sleep(1)
+            sub_opt = page.locator(
+                ".ant-select-item-option:visible, [role='option']:visible"
+            ).first
+            if sub_opt.count() > 0 and sub_opt.is_visible():
+                sub_opt.click(force=True)
+            else:
+                page.keyboard.press("ArrowDown")
+                page.keyboard.press("Enter")
+            time.sleep(1)
+
+        # ৩. এবার মোডালের নীল Publish বাটনে ক্লিক
+        print(
+            "🎯 ক্যাটাগরি মোডালের ফাইনাল নীল Publish বাটনে ক্লিক করা হচ্ছে...",
+            flush=True,
+        )
+        final_btn = page.locator(
+            ".ant-modal button:has-text('Publish'), [role='dialog']"
+            " button:has-text('Publish')"
+        ).first
+        if final_btn.is_visible():
+            final_btn.click(force=True)
+        else:
+            page.evaluate("""() => {
+                const modal = document.querySelector('.ant-modal, [role="dialog"]');
+                if (modal) {
+                    const btn = Array.from(modal.querySelectorAll('button')).find(b => b.textContent.trim() === 'Publish');
+                    if (btn) btn.click();
+                }
+            }""")
+        print("🚀 ফাইনাল Publish কমান্ড পাঠানো হয়েছে!", flush=True)
+        time.sleep(3)
+        return True
+    except Exception as e:
+        print(f"ক্যাটাগরি হ্যান্ডলার নোটিশ: {e}", flush=True)
+    return False
+
+
 def post_with_browser(title, body, thumbnail_url):
     print("🌐 ভার্চুয়াল ক্রোম ব্রাউজার চালু করা হচ্ছে...", flush=True)
 
@@ -362,7 +413,6 @@ def post_with_browser(title, body, thumbnail_url):
         page = context.new_page()
 
         try:
-            # ধাপ ১: লেখার পেজে যাওয়া
             print("✍️ পোস্ট লেখার পেজে যাওয়া হচ্ছে (/write/new)...", flush=True)
             page.goto(
                 "https://bengali.serey.io/write/new",
@@ -370,11 +420,9 @@ def post_with_browser(title, body, thumbnail_url):
                 wait_until="domcontentloaded",
             )
             time.sleep(3)
-
-            # ব্যানার পুরোপুরি মুছে ফেলা
             clear_welcome_banner(page)
 
-            # ধাপ ২: শুরুতেই বাধ্যতামূলকভাবে সাইন-ইন সম্পন্ন করা
+            # সাইন-ইন নিশ্চিত করা
             perform_serey_login(page)
             clear_welcome_banner(page)
 
@@ -388,7 +436,7 @@ def post_with_browser(title, body, thumbnail_url):
             )
             time.sleep(1)
 
-            # টাইটেল বসানো
+            # ১. টাইটেল বসানো
             print(f"✍️ টাইটেল বসানো হচ্ছে: {title}", flush=True)
             title_input = page.locator(
                 "textarea[name='title'], input[name='title'],"
@@ -402,7 +450,7 @@ def post_with_browser(title, body, thumbnail_url):
 
             clear_welcome_banner(page)
 
-            # থাম্বনেইল ছবি আপলোড
+            # ২. থাম্বনেইল ছবি আপলোড
             if download_success and os.path.exists(thumb_file_path):
                 print("🖼️ কভার থাম্বনেইল ছবি আপলোড করা হচ্ছে...", flush=True)
                 thumb_uploaded = False
@@ -443,7 +491,7 @@ def post_with_browser(title, body, thumbnail_url):
 
             clear_welcome_banner(page)
 
-            # এডিটরে বডি ও ছবি বসানো
+            # ৩. এডিটরে বডি ও ছবি বসানো
             print("✍️ ব্লগের আসল কন্টেন্ট বসানো হচ্ছে...", flush=True)
             editor = page.locator(
                 "div[contenteditable='true'], .ql-editor"
@@ -469,7 +517,7 @@ def post_with_browser(title, body, thumbnail_url):
 
             clear_welcome_banner(page)
 
-            # প্রথম Publish বাটনে ক্লিক
+            # ৪. প্রথম Publish বাটনে ক্লিক
             print("🚀 প্রথম Publish বাটনে ক্লিক করা হচ্ছে...", flush=True)
             page.evaluate(
                 """() => {
@@ -481,36 +529,10 @@ def post_with_browser(title, body, thumbnail_url):
             )
             time.sleep(4)
 
-            # যদি স্ক্রিনশটে থাকা Log In মোডাল আসে, তবে লগইন করা
-            perform_serey_login(page)
+            # ৫. স্ক্রিনশটের 'Please choose category' মোডাল পূরণ ও ফাইনাল Publish
+            handle_category_modal(page)
 
-            # স্ক্রিনশটের ক্যাটাগরি মোডালের ফাইনাল নীল Publish বাটনে ক্লিক করা
-            print(
-                "🎯 স্ক্রিনশটের ক্যাটাগরি মোডালের নীল Publish বাটনে ক্লিক করা"
-                " হচ্ছে...",
-                flush=True,
-            )
-            try:
-                # মোডালের ভেতরের নির্দিষ্ট নীল Publish বাটন
-                modal_publish = page.locator(
-                    ".ant-modal button:has-text('Publish'), [role='dialog']"
-                    " button:has-text('Publish')"
-                ).first
-                if modal_publish.is_visible():
-                    modal_publish.click(force=True)
-                else:
-                    page.evaluate("""() => {
-                        const modal = document.querySelector('.ant-modal, [role="dialog"]');
-                        if (modal) {
-                            const btns = Array.from(modal.querySelectorAll('button'));
-                            const pBtn = btns.find(b => b.textContent.trim() === 'Publish');
-                            if (pBtn) pBtn.click();
-                        }
-                    }""")
-            except Exception as e:
-                print(f"ফাইনাল পাবলিশ ক্লিক নোটিশ: {e}", flush=True)
-
-            # পোস্ট লাইভ হওয়ার অপেক্ষা
+            # ৬. পোস্ট লাইভ হওয়ার অপেক্ষা
             print("⏳ পোস্ট লাইভ হওয়ার অপেক্ষা করা হচ্ছে...", flush=True)
             for wait_round in range(1, 8):
                 time.sleep(3)
