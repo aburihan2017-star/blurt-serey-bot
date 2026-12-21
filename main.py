@@ -26,8 +26,8 @@ DAY_IN_SECONDS = 72000
 
 BASE_HEADERS = {
     "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
-        " (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,"
+        " like Gecko) Chrome/122.0.0.0 Safari/537.36"
     ),
     "Accept": (
         "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8"
@@ -66,7 +66,6 @@ def fetch_blurt_posts(posted_set):
     print("📡 ব্লার্ট থেকে পোস্ট সংগ্রহ করা হচ্ছে...", flush=True)
     new_permlinks = []
 
-    # ১ বছর আগের পোস্ট খোঁজা
     try:
         one_year_ago = datetime.utcnow() - timedelta(days=365)
         before_date = one_year_ago.strftime("%Y-%m-%dT%H:%M:%S")
@@ -86,7 +85,6 @@ def fetch_blurt_posts(posted_set):
     except Exception as e:
         print(f"পুরনো পোস্ট ফেচ নোটিশ: {e}", flush=True)
 
-    # যদি পুরনো না থাকে, তবে সাম্প্রতিক পোস্ট খোঁজা
     if not new_permlinks:
         try:
             now_date = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S")
@@ -162,10 +160,7 @@ def dismiss_welcome_banner(page):
 
 
 def ensure_user_login(page):
-    """পোস্ট লেখার আগে বাধ্যতামূলকভাবে লগইন নিশ্চিত করা"""
     print(f"🔑 @{SEREY_USER} অ্যাকাউন্টে লগইন পরীক্ষা করা হচ্ছে...", flush=True)
-
-    # সরাসরি হোমপেজে যাওয়া
     page.goto(
         "https://bengali.serey.io/",
         timeout=35000,
@@ -174,7 +169,6 @@ def ensure_user_login(page):
     time.sleep(3)
     dismiss_welcome_banner(page)
 
-    # অলরেডি লগইন আছে কি না চেক
     if (
         page.locator(f"text='{SEREY_USER}'").count() > 0
         or page.locator(f"img[alt*='{SEREY_USER}' i]").count() > 0
@@ -197,7 +191,6 @@ def ensure_user_login(page):
     except Exception as e:
         print(f"লগইন বাটন ক্লিক নোটিশ: {e}", flush=True)
 
-    # ইউজারনেম ও পাসওয়ার্ড পূরণ
     try:
         user_input = page.locator(
             "input[placeholder*='sername' i], input[name='username']"
@@ -227,7 +220,6 @@ def ensure_user_login(page):
             else:
                 pass_input.press("Enter")
 
-            # লগইন হওয়া নিশ্চিত করতে অপেক্ষা
             time.sleep(5)
             print(f"✅ @{SEREY_USER} সফলভাবে লগইন হয়েছে!", flush=True)
             return True
@@ -370,10 +362,10 @@ def post_with_browser(title, body, thumbnail_url):
         page = context.new_page()
 
         try:
-            # ধাপ ১: আগে লগইন নিশ্চিত করা
+            # ধাপ ১: লগইন নিশ্চিত করা
             ensure_user_login(page)
 
-            # ধাপ ২: এবার লেখার পেজে যাওয়া
+            # ধাপ ২: পোস্ট লেখার পেজে যাওয়া
             print("✍️ পোস্ট লেখার পেজে যাওয়া হচ্ছে (/write/new)...", flush=True)
             page.goto(
                 "https://bengali.serey.io/write/new",
@@ -484,11 +476,8 @@ def post_with_browser(title, body, thumbnail_url):
                 pass
             time.sleep(2)
 
-            # ক্যাটাগরি মোডাল হ্যান্ডেল করা (স্ক্রিনশটের ড্রপডাউন সিলেকশন)
-            print(
-                "📂 ক্যাটাগরি ড্রপডাউন সিলেক্ট করা হচ্ছে (স্ক্রিনশটের পপ-আপ)...",
-                flush=True,
-            )
+            # ক্যাটাগরি মোডাল ড্রপডাউন সিলেক্ট
+            print("📂 ক্যাটাগরি ড্রপডাউন সিলেক্ট করা হচ্ছে...", flush=True)
             try:
                 cat_boxes = page.locator(
                     ".ant-modal .ant-select, div[role='dialog'] .ant-select,"
@@ -502,7 +491,7 @@ def post_with_browser(title, body, thumbnail_url):
                     ).first
                     if first_opt.is_visible():
                         first_opt.click(force=True)
-                        print("✅ ক্যাটাগরি বাছাই করা হয়েছে!", flush=True)
+                        print("✅ ক্যাটাগরি বাছাই সম্পন্ন হয়েছে!", flush=True)
                         time.sleep(1)
             except Exception as e:
                 print(f"ক্যাটাগরি ড্রপডাউন নোটিশ: {e}", flush=True)
@@ -528,7 +517,7 @@ def post_with_browser(title, body, thumbnail_url):
                     }
                 }""")
 
-            # পোস্ট লাইভ হওয়ার অপেক্ষা করা
+            # পোস্ট লাইভ হওয়ার অপেক্ষা
             print("⏳ পোস্ট লাইভ হওয়ার অপেক্ষা করা হচ্ছে...", flush=True)
             for wait_round in range(1, 8):
                 time.sleep(3)
@@ -578,4 +567,57 @@ def main():
 
     data = load_data()
     current_time = time.time()
-    data["timestamps"] =
+    data["timestamps"] = [
+        t
+        for t in data.get("timestamps", [])
+        if current_time - t < DAY_IN_SECONDS
+    ]
+
+    if len(data["timestamps"]) >= MAX_DAILY_POSTS:
+        print(
+            f"আজকের দৈনিক সীমা ({MAX_DAILY_POSTS} টি পোস্ট) পূর্ণ হয়েছে।",
+            flush=True,
+        )
+        return
+
+    posted_set = set(data.get("posted", []))
+
+    if not data.get("queue"):
+        fetched_permlinks = fetch_blurt_posts(posted_set)
+        data["queue"] = fetched_permlinks
+        save_data(data)
+
+    if not data["queue"]:
+        print("পোস্ট করার মতো কোনো নতুন পোস্ট পাওয়া যায়নি।", flush=True)
+        return
+
+    permlink_to_post = data["queue"].pop(0)
+    post_info = get_post_details(permlink_to_post)
+
+    if not post_info or "title" not in post_info:
+        data.setdefault("posted", []).append(permlink_to_post)
+        save_data(data)
+        return
+
+    title = post_info.get("title", "")
+    body = post_info.get("body", "")
+    first_image_url = find_first_image_url(post_info, body)
+
+    print(f"\nপ্রসেস করা হচ্ছে: {title}", flush=True)
+    print(f"🖼️ পোস্টের প্রথম ছবি (থাম্বনেইল): {first_image_url}", flush=True)
+
+    success = post_with_browser(title, body, first_image_url)
+
+    if success:
+        data.setdefault("posted", []).append(permlink_to_post)
+        data.setdefault("timestamps", []).append(current_time)
+        print("ডাটা সেভ করা হয়েছে।")
+    else:
+        data["queue"].append(permlink_to_post)
+
+    save_data(data)
+    print("\nপ্রক্রিয়া সম্পূর্ণ হয়েছে।")
+
+
+if __name__ == "__main__":
+    main()
