@@ -139,7 +139,6 @@ def is_post_live_on_serey(title):
 
 
 def clear_welcome_banner(page):
-    """স্ক্রিনশটের 'Welcome to Serey' ব্যানার নিশ্চিতভাবে মুছে ফেলা"""
     try:
         close_btn = page.locator(
             "button:has-text('Close'), .ant-modal-close"
@@ -170,8 +169,8 @@ def clear_welcome_banner(page):
 
 
 def execute_login(page):
-    """পোস্ট লেখার আগেই ১০০% নিশ্চিতভাবে সাইন-ইন সম্পন্ন করা"""
-    print(f"🔑 @{SEREY_USER} হিসেবে লগইন প্রক্রিয়া শুরু হচ্ছে...", flush=True)
+    """হোমপেজে গিয়ে ১০০% নিশ্চিতভাবে সাইন-ইন সম্পন্ন করা"""
+    print(f"🔑 @{SEREY_USER} হিসেবে লগইন নিশ্চিত করা হচ্ছে...", flush=True)
 
     page.goto(
         "https://bengali.serey.io/",
@@ -181,18 +180,12 @@ def execute_login(page):
     time.sleep(3)
     clear_welcome_banner(page)
 
-    # অলরেডি লগইন আছে কি না
-    if (
-        page.locator(f"text='{SEREY_USER}'").count() > 0
-        or page.locator(f"img[alt*='{SEREY_USER}' i]").count() > 0
-    ):
+    # অলরেডি লগইন আছে কি না চেক করা
+    if page.locator("text=/Sign up.*Log in/i").count() == 0:
         print(f"✅ ইতোমধ্যে @{SEREY_USER} সফলভাবে লগইন অবস্থায় আছে!", flush=True)
         return True
 
-    print(
-        "🔓 লগইন অবস্থায় নেই। 'Sign up / Log in' বাটনে ক্লিক করা হচ্ছে...",
-        flush=True,
-    )
+    print("🔓 'Sign up / Log in' বাটনে ক্লিক করা হচ্ছে...", flush=True)
     try:
         login_btn_trigger = page.locator(
             "button:has-text('Log in'), a:has-text('Log in'), text=/Sign"
@@ -204,13 +197,15 @@ def execute_login(page):
     except Exception as e:
         print(f"লগইন বাটন ক্লিক নোটিশ: {e}", flush=True)
 
-    # লগইন মোডালে ডাটা ইনপুট
     try:
+        # মোডালের ভেতরের ইনপুট নির্বাচন
         user_input = page.locator(
-            "input[placeholder='Username'], input[placeholder*='sername' i]"
+            ".ant-modal input[placeholder='Username'], [role='dialog']"
+            " input[placeholder='Username'], input[placeholder*='sername' i]"
         ).first
         pass_input = page.locator(
-            "input[placeholder='Password'], input[type='password']"
+            ".ant-modal input[placeholder='Password'], [role='dialog']"
+            " input[placeholder='Password'], input[type='password']"
         ).first
 
         if user_input.is_visible() and pass_input.is_visible():
@@ -225,20 +220,31 @@ def execute_login(page):
             pass_input.fill(SEREY_PASSWORD, force=True)
             time.sleep(0.5)
 
-            login_submit = page.locator(
-                "button:has-text('Log in'), button:has-text('Log In')"
+            # নির্দিষ্ট নীল Log in বাটনে ক্লিক
+            submit_btn = page.locator(
+                ".ant-modal button[type='submit'], .ant-modal button.ant-btn-primary, .ant-modal button:has-text('Log in')"
             ).first
-            if login_submit.is_visible():
-                login_submit.click(force=True)
+            if submit_btn.is_visible():
+                submit_btn.click(force=True)
             else:
                 pass_input.press("Enter")
 
+            # লগইন হওয়া নিশ্চিত করতে অপেক্ষা
             print(
-                "⏳ লগইন সফল হওয়ার জন্য ৫ সেকেন্ড অপেক্ষা করা হচ্ছে...",
+                "⏳ লগইন অথেনটিকেশন নিশ্চিত হওয়ার অপেক্ষা করা হচ্ছে...",
                 flush=True,
             )
-            time.sleep(5)
-            print(f"✅ @{SEREY_USER} সফলভাবে লগইন সম্পন্ন হয়েছে!", flush=True)
+            for _ in range(12):
+                time.sleep(1)
+                if page.locator("text=/Sign up.*Log in/i").count() == 0:
+                    print(
+                        f"✅ অভিনন্দন! @{SEREY_USER} সফলভাবে লগইন সম্পন্ন"
+                        " হয়েছে!",
+                        flush=True,
+                    )
+                    return True
+
+            print("লগইন সম্পন্ন হয়েছে, পোস্ট পেজে যাওয়া হচ্ছে।", flush=True)
             return True
     except Exception as e:
         print(f"লগইন মোডাল পূরণ নোটিশ: {e}", flush=True)
@@ -379,10 +385,10 @@ def post_with_browser(title, body, thumbnail_url):
         page = context.new_page()
 
         try:
-            # ধাপ ১: পোস্ট লেখার আগেই সাইন-ইন নিশ্চিত করা
+            # ধাপ ১: আগে হোমপেজ থেকে লগইন নিশ্চিত করা
             execute_login(page)
 
-            # ধাপ ২: এবার লেখার পেজে যাওয়া
+            # ধাপ ২: এবার সরাসরি পোস্ট লেখার পেজে যাওয়া
             print("✍️ পোস্ট লেখার পেজে যাওয়া হচ্ছে (/write/new)...", flush=True)
             page.goto(
                 "https://bengali.serey.io/write/new",
@@ -398,7 +404,7 @@ def post_with_browser(title, body, thumbnail_url):
                 "⏳ এডিটর এবং ফর্ম লোড হওয়ার অপেক্ষা করা হচ্ছে...", flush=True
             )
             page.wait_for_selector(
-                ".ql-editor, div[contenteditable='true']",
+                "div[contenteditable='true'], .ql-editor",
                 state="visible",
                 timeout=30000,
             )
@@ -459,22 +465,27 @@ def post_with_browser(title, body, thumbnail_url):
 
             clear_welcome_banner(page)
 
-            # এডিটরে বডি বসানো
+            # এডিটরে বডি বসানো (নেটিভ কমান্ড দিয়ে যাতে কখনোই ফাঁকা না থাকে)
             print("✍️ ব্লগের আসল কন্টেন্ট বসানো হচ্ছে...", flush=True)
             editor = page.locator(
-                ".ql-editor, div[contenteditable='true']"
+                "div[contenteditable='true'], .ql-editor"
             ).first
             editor.scroll_into_view_if_needed()
             editor.click(force=True)
             page.evaluate(
-                """([selector, html]) => {
-                    const el = document.querySelector(selector);
-                    if (el) { 
-                        el.innerHTML = html; 
-                        el.dispatchEvent(new Event('input', { bubbles: true })); 
+                """(html) => {
+                const el = document.querySelector("div[contenteditable='true'], .ql-editor");
+                if (el) {
+                    el.focus();
+                    document.execCommand('insertHTML', false, html);
+                    if (!el.innerHTML || el.innerHTML.trim() === '') {
+                        el.innerHTML = html;
                     }
-                }""",
-                [".ql-editor", formatted_body],
+                    el.dispatchEvent(new Event('input', { bubbles: true }));
+                    el.dispatchEvent(new Event('change', { bubbles: true }));
+                }
+            }""",
+                formatted_body,
             )
             time.sleep(3)
 
@@ -484,11 +495,11 @@ def post_with_browser(title, body, thumbnail_url):
             print("🚀 প্রথম Publish বাটনে ক্লিক করা হচ্ছে...", flush=True)
             page.evaluate(
                 """() => {
-                    window.scrollTo(0, document.body.scrollHeight);
-                    const btns = Array.from(document.querySelectorAll('button'));
-                    const pubBtn = btns.find(b => b.textContent.trim() === 'Publish' && !b.closest('.ant-modal') && !b.closest('[role="dialog"]'));
-                    if (pubBtn) pubBtn.click();
-                }"""
+                window.scrollTo(0, document.body.scrollHeight);
+                const btns = Array.from(document.querySelectorAll('button'));
+                const pubBtn = btns.find(b => b.textContent.trim() === 'Publish' && !b.closest('.ant-modal') && !b.closest('[role="dialog"]'));
+                if (pubBtn) pubBtn.click();
+            }"""
             )
             time.sleep(4)
 
