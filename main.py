@@ -159,50 +159,21 @@ def dismiss_welcome_banner(page):
     )
 
 
-def ensure_user_login(page):
-    print(f"🔑 @{SEREY_USER} অ্যাকাউন্টে লগইন পরীক্ষা করা হচ্ছে...", flush=True)
-    page.goto(
-        "https://bengali.serey.io/",
-        timeout=35000,
-        wait_until="domcontentloaded",
-    )
-    time.sleep(3)
-    dismiss_welcome_banner(page)
-
-    if (
-        page.locator(f"text='{SEREY_USER}'").count() > 0
-        or page.locator(f"img[alt*='{SEREY_USER}' i]").count() > 0
-    ):
-        print(f"✅ ইতোমধ্যে @{SEREY_USER} সফলভাবে লগইন অবস্থায় আছে!", flush=True)
-        return True
-
-    print(
-        "🔓 লগইন অবস্থায় নেই। 'Sign up / Log in' বাটনে ক্লিক করা হচ্ছে...",
-        flush=True,
-    )
-    try:
-        login_trigger = page.locator(
-            "button:has-text('Log in'), a:has-text('Log in'), text=/Sign"
-            " up.*Log in/i"
-        ).first
-        if login_trigger.is_visible():
-            login_trigger.click(force=True)
-            time.sleep(2)
-    except Exception as e:
-        print(f"লগইন বাটন ক্লিক নোটিশ: {e}", flush=True)
-
+def handle_exact_login_modal(page):
+    """স্ক্রিনশটে থাকা Log In পপ-আপ সঠিকভাবে পূরণ করা"""
     try:
         user_input = page.locator(
-            "input[placeholder*='sername' i], input[name='username']"
+            "input[placeholder='Username'], input[placeholder*='sername' i]"
         ).first
         pass_input = page.locator(
-            "input[type='password'], input[placeholder*='assword' i],"
-            " input[placeholder*='Key' i]"
+            "input[placeholder='Password'], input[type='password']"
         ).first
 
-        if user_input.is_visible():
+        if user_input.is_visible() and pass_input.is_visible():
             print(
-                "✍️ ইউজারনেম ও পাসওয়ার্ড দিয়ে সাইন-ইন করা হচ্ছে...", flush=True
+                "🔑 স্ক্রিনশটের Log In মোডাল পাওয়া গেছে! ইউজারনেম ও পাসওয়ার্ড"
+                " দেওয়া হচ্ছে...",
+                flush=True,
             )
             user_input.click(force=True)
             user_input.fill(SEREY_USER, force=True)
@@ -212,20 +183,23 @@ def ensure_user_login(page):
             pass_input.fill(SEREY_PASSWORD, force=True)
             time.sleep(0.5)
 
-            submit_btn = page.locator(
-                "button:has-text('Log In'), button[type='submit']"
+            # নীল 'Log in' বাটন ক্লিক
+            login_btn = page.locator(
+                "button:has-text('Log in'), button:has-text('Log In')"
             ).first
-            if submit_btn.is_visible():
-                submit_btn.click(force=True)
+            if login_btn.is_visible():
+                login_btn.click(force=True)
             else:
                 pass_input.press("Enter")
 
+            print(
+                "⏳ লগইন সফল হয়ে মোডাল বন্ধ হওয়ার অপেক্ষা করা হচ্ছে...",
+                flush=True,
+            )
             time.sleep(5)
-            print(f"✅ @{SEREY_USER} সফলভাবে লগইন হয়েছে!", flush=True)
             return True
     except Exception as e:
-        print(f"লগইন ফর্ম নোটিশ: {e}", flush=True)
-
+        print(f"লগইন মোডাল হ্যান্ডেল নোটিশ: {e}", flush=True)
     return False
 
 
@@ -334,7 +308,7 @@ def find_first_image_url(post_info, body):
 
 
 def post_with_browser(title, body, thumbnail_url):
-    print("🌐 ভার্চুয়াল ব্রাউজার চালু করা হচ্ছে...", flush=True)
+    print("🌐 ভার্চুয়াল ক্রোম ব্রাউজার চালু করা হচ্ছে...", flush=True)
 
     thumb_file_path = os.path.abspath("temp_final_thumbnail.jpg")
     download_success = download_safe_image(thumbnail_url, thumb_file_path)
@@ -362,10 +336,6 @@ def post_with_browser(title, body, thumbnail_url):
         page = context.new_page()
 
         try:
-            # ধাপ ১: লগইন নিশ্চিত করা
-            ensure_user_login(page)
-
-            # ধাপ ২: পোস্ট লেখার পেজে যাওয়া
             print("✍️ পোস্ট লেখার পেজে যাওয়া হচ্ছে (/write/new)...", flush=True)
             page.goto(
                 "https://bengali.serey.io/write/new",
@@ -374,6 +344,18 @@ def post_with_browser(title, body, thumbnail_url):
             )
             time.sleep(3)
             dismiss_welcome_banner(page)
+
+            # শুরুতেই লগইন বাটন চেক করে লগইন করা
+            try:
+                top_login = page.locator(
+                    "text=/Sign up.*Log in/i, button:has-text('Log in')"
+                ).first
+                if top_login.is_visible():
+                    top_login.click(force=True)
+                    time.sleep(2)
+                    handle_exact_login_modal(page)
+            except Exception:
+                pass
 
             print(
                 "⏳ এডিটর এবং ফর্ম লোড হওয়ার অপেক্ষা করা হচ্ছে...", flush=True
@@ -385,8 +367,8 @@ def post_with_browser(title, body, thumbnail_url):
             )
             time.sleep(1)
 
-            # টাইটেল বসানো
-            print("✍️ টাইটেল বসানো হচ্ছে...", flush=True)
+            # ১. টাইটেল বসানো
+            print(f"✍️ টাইটেল বসানো হচ্ছে: {title}", flush=True)
             title_input = page.locator(
                 "textarea[name='title'], input[name='title'],"
                 " textarea[placeholder*='itle' i], input[placeholder*='itle'"
@@ -397,9 +379,9 @@ def post_with_browser(title, body, thumbnail_url):
             title_input.fill(title, force=True)
             time.sleep(1)
 
-            # থাম্বনেইল ছবি আপলোড
+            # ২. থাম্বনেইল ছবি আপলোড
             if download_success and os.path.exists(thumb_file_path):
-                print("🖼️ কভার থাম্বনেইল ছবি আপলোড করা হচ্ছে...", flush=True)
+                print("🖼️ কভার থাম্বনেইল আপলোড করা হচ্ছে...", flush=True)
                 thumb_uploaded = False
                 try:
                     with page.expect_file_chooser(timeout=4000) as fc_info:
@@ -436,7 +418,7 @@ def post_with_browser(title, body, thumbnail_url):
                         pass
                 time.sleep(10)
 
-            # এডিটরে বডি বসানো
+            # ৩. এডিটরে কন্টেন্ট বসানো
             print("✍️ ব্লগের আসল কন্টেন্ট বসানো হচ্ছে...", flush=True)
             editor = page.locator(
                 ".ql-editor, div[contenteditable='true']"
@@ -455,7 +437,7 @@ def post_with_browser(title, body, thumbnail_url):
             )
             time.sleep(3)
 
-            # প্রথম Publish বাটনে ক্লিক
+            # ৪. প্রথম Publish বাটনে ক্লিক
             print("🚀 প্রথম Publish বাটনে ক্লিক করা হচ্ছে...", flush=True)
             page.evaluate(
                 """() => {
@@ -465,18 +447,26 @@ def post_with_browser(title, body, thumbnail_url):
                     if (pubBtn) pubBtn.click();
                 }"""
             )
-            time.sleep(4)
+            time.sleep(3)
 
-            # 'Preparing to publish' মোডাল শেষ হওয়া পর্যন্ত অপেক্ষা
-            try:
-                page.wait_for_selector(
-                    "text='Preparing to publish'", state="detached", timeout=30000
+            # ৫. যদি স্ক্রিনশটের মতো Log In মোডাল সামনে আসে
+            logged_now = handle_exact_login_modal(page)
+            if logged_now:
+                print(
+                    "🚀 লগইন সম্পন্ন! পুনরায় Publish বাটনে ক্লিক করা হচ্ছে...",
+                    flush=True,
                 )
-            except Exception:
-                pass
-            time.sleep(2)
+                page.evaluate(
+                    """() => {
+                        window.scrollTo(0, document.body.scrollHeight);
+                        const btns = Array.from(document.querySelectorAll('button'));
+                        const pubBtn = btns.find(b => b.textContent.trim() === 'Publish' && !b.closest('.ant-modal') && !b.closest('[role="dialog"]'));
+                        if (pubBtn) pubBtn.click();
+                    }"""
+                )
+                time.sleep(3)
 
-            # ক্যাটাগরি মোডাল ড্রপডাউন সিলেক্ট
+            # ৬. ক্যাটাগরি মোডাল হ্যান্ডেল করা
             print("📂 ক্যাটাগরি ড্রপডাউন সিলেক্ট করা হচ্ছে...", flush=True)
             try:
                 cat_boxes = page.locator(
@@ -491,15 +481,14 @@ def post_with_browser(title, body, thumbnail_url):
                     ).first
                     if first_opt.is_visible():
                         first_opt.click(force=True)
-                        print("✅ ক্যাটাগরি বাছাই সম্পন্ন হয়েছে!", flush=True)
+                        print("✅ ক্যাটাগরি বাছাই করা হয়েছে!", flush=True)
                         time.sleep(1)
             except Exception as e:
                 print(f"ক্যাটাগরি ড্রপডাউন নোটিশ: {e}", flush=True)
 
-            # ফাইনাল নীল Publish বাটনে ক্লিক
+            # ৭. ফাইনাল নীল Publish বাটনে ক্লিক
             print(
-                "🎯 পপ-আপের ফাইনাল নীল Publish বাটনে ক্লিক করা হচ্ছে...",
-                flush=True,
+                "🎯 ফাইনাল নীল Publish বাটনে ক্লিক করা হচ্ছে...", flush=True
             )
             cat_publish_btn = page.locator(
                 "div[role='dialog'] button:has-text('Publish'), .ant-modal"
@@ -517,7 +506,7 @@ def post_with_browser(title, body, thumbnail_url):
                     }
                 }""")
 
-            # পোস্ট লাইভ হওয়ার অপেক্ষা
+            # ৮. পোস্ট লাইভ হওয়ার অপেক্ষা
             print("⏳ পোস্ট লাইভ হওয়ার অপেক্ষা করা হচ্ছে...", flush=True)
             for wait_round in range(1, 8):
                 time.sleep(3)
