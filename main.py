@@ -313,74 +313,93 @@ def find_first_image_url(post_info, body):
 
 
 def handle_category_modal(page):
-    """স্ক্রিনশটের 'Please choose category' মোডালটি স্বয়ংক্রিয়ভাবে পূরণ করা"""
-    print(
-        "📂 স্ক্রিনশটের 'Please choose category' মোডাল প্রসেস করা হচ্ছে...",
-        flush=True,
-    )
-    try:
-        # ১. * CATEGORY ড্রপডাউনে ক্লিক করা
-        cat_select = page.locator(
-            ".ant-modal .ant-select, [role='dialog'] .ant-select,"
-            " text='Select category'"
-        ).first
-        if cat_select.is_visible():
-            cat_select.click(force=True)
-            time.sleep(1)
+    """স্ক্রিনশটের 'Please choose category' মোডাল নিশ্চিতভাবে বাছাই করা"""
+    print("⏳ ক্যাটাগরি মোডাল আসার অপেক্ষা করা হচ্ছে...", flush=True)
 
-            # অপশন ক্লিক করা (Gaming, Sports বা প্রথম অপশন)
-            opt = page.locator(
+    try:
+        # মোডাল দৃশ্যমান হওয়া নিশ্চিত করা
+        page.wait_for_selector(
+            ".ant-modal, [role='dialog']", state="visible", timeout=15000
+        )
+        time.sleep(2)
+
+        # ১. * CATEGORY ড্রপডাউনে মউসডাউন ও ক্লিক ইভেন্ট দেওয়া
+        print("📂 * CATEGORY ড্রপডাউন খোলা হচ্ছে...", flush=True)
+        page.evaluate(
+            """() => {
+            const modal = document.querySelector('.ant-modal, [role="dialog"]');
+            if (modal) {
+                const selectors = modal.querySelectorAll('.ant-select-selector');
+                if (selectors.length > 0) {
+                    selectors[0].dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+                    selectors[0].click();
+                }
+            }
+        }"""
+        )
+        time.sleep(1.5)
+
+        # অপশন নির্বাচন করা
+        try:
+            page.wait_for_selector(
+                ".ant-select-item-option:visible, [role='option']:visible",
+                timeout=4000,
+            )
+            first_opt = page.locator(
                 ".ant-select-item-option:visible, [role='option']:visible"
             ).first
-            if opt.count() > 0 and opt.is_visible():
-                opt.click(force=True)
-                print("✅ * CATEGORY ড্রপডাউন সিলেক্ট হয়েছে!", flush=True)
-            else:
-                page.keyboard.press("ArrowDown")
-                page.keyboard.press("Enter")
-            time.sleep(1)
+            first_opt.click(force=True)
+            print("✅ * CATEGORY অপশন বাছাই সম্পন্ন!", flush=True)
+        except Exception:
+            page.keyboard.press("ArrowDown")
+            page.keyboard.press("Enter")
+        time.sleep(1.5)
 
-        # ২. SUB CATEGORY থাকলে তা সিলেক্ট করা
-        sub_select = page.locator(
-            "text='Select sub category', .ant-modal .ant-select"
-        ).nth(1)
-        if sub_select.count() > 0 and sub_select.is_visible():
-            sub_select.click(force=True)
-            time.sleep(1)
+        # ২. SUB CATEGORY থাকলে তাও একইভাবে বাছাই করা
+        page.evaluate(
+            """() => {
+            const modal = document.querySelector('.ant-modal, [role="dialog"]');
+            if (modal) {
+                const selectors = modal.querySelectorAll('.ant-select-selector');
+                if (selectors.length > 1) {
+                    selectors[1].dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+                    selectors[1].click();
+                }
+            }
+        }"""
+        )
+        time.sleep(1.5)
+
+        try:
             sub_opt = page.locator(
                 ".ant-select-item-option:visible, [role='option']:visible"
             ).first
-            if sub_opt.count() > 0 and sub_opt.is_visible():
+            if sub_opt.is_visible():
                 sub_opt.click(force=True)
-            else:
-                page.keyboard.press("ArrowDown")
-                page.keyboard.press("Enter")
-            time.sleep(1)
+        except Exception:
+            page.keyboard.press("ArrowDown")
+            page.keyboard.press("Enter")
+        time.sleep(1.5)
 
-        # ৩. এবার মোডালের নীল Publish বাটনে ক্লিক
+        # ৩. ফাইনাল নীল Publish বাটনে নিশ্চিত ক্লিক
         print(
             "🎯 ক্যাটাগরি মোডালের ফাইনাল নীল Publish বাটনে ক্লিক করা হচ্ছে...",
             flush=True,
         )
-        final_btn = page.locator(
-            ".ant-modal button:has-text('Publish'), [role='dialog']"
-            " button:has-text('Publish')"
-        ).first
-        if final_btn.is_visible():
-            final_btn.click(force=True)
-        else:
-            page.evaluate("""() => {
-                const modal = document.querySelector('.ant-modal, [role="dialog"]');
-                if (modal) {
-                    const btn = Array.from(modal.querySelectorAll('button')).find(b => b.textContent.trim() === 'Publish');
-                    if (btn) btn.click();
-                }
-            }""")
-        print("🚀 ফাইনাল Publish কমান্ড পাঠানো হয়েছে!", flush=True)
+        page.evaluate(
+            """() => {
+            const modal = document.querySelector('.ant-modal, [role="dialog"]');
+            if (modal) {
+                const btns = Array.from(modal.querySelectorAll('button'));
+                const pBtn = btns.find(b => b.innerText && b.innerText.trim() === 'Publish');
+                if (pBtn) pBtn.click();
+            }
+        }"""
+        )
         time.sleep(3)
         return True
     except Exception as e:
-        print(f"ক্যাটাগরি হ্যান্ডলার নোটিশ: {e}", flush=True)
+        print(f"ক্যাটাগরি মোডাল নোটিশ: {e}", flush=True)
     return False
 
 
@@ -420,6 +439,8 @@ def post_with_browser(title, body, thumbnail_url):
                 wait_until="domcontentloaded",
             )
             time.sleep(3)
+
+            # ব্যানার পুরোপুরি মুছে ফেলা
             clear_welcome_banner(page)
 
             # সাইন-ইন নিশ্চিত করা
@@ -527,9 +548,9 @@ def post_with_browser(title, body, thumbnail_url):
                 if (pubBtn) pubBtn.click();
             }"""
             )
-            time.sleep(4)
+            time.sleep(3)
 
-            # ৫. স্ক্রিনশটের 'Please choose category' মোডাল পূরণ ও ফাইনাল Publish
+            # ৫. স্ক্রিনশটের 'Please choose category' মোডাল নিশ্চিতভাবে পূরণ ও সাবমিট করা
             handle_category_modal(page)
 
             # ৬. পোস্ট লাইভ হওয়ার অপেক্ষা
