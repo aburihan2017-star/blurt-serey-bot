@@ -1,6 +1,5 @@
 {
   "queue": [
-    "splinterlands-weekly-fortune-draw-small",
     "buying-a-new-card-lord",
     "splinterlands-game-the-joy-of",
     "splinterlands-community-engagement-challenge-modifier",
@@ -61,7 +60,10 @@
     "splinterlands-battle-strategy-card-positioning",
     "splinterlands-social-media-challenge-9091f82b6dc5c",
     "hexagonal-pored-polypore",
-    "today-pack-opening-in-splinterlands"
+    "today-pack-opening-in-splinterlands",
+    "splinterlands-weekly-fortune-draw-small"
   ],
-  "timestamps": []
+  "timestamps": [
+    1798124865.1012387
+  ]
 }
