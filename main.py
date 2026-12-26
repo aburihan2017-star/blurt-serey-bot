@@ -7,8 +7,8 @@ import urllib.parse
 from playwright.sync_api import sync_playwright
 import requests
 
-# কনফিগারেশন
-BLURT_USER = "aburihan1"
+# কনফিগারেশন (টেস্ট শেষে aktaruzam123 ও ebrahim123 দিয়ে পরিবর্তন করতে পারবেন)
+BLURT_USER = os.environ.get("BLURT_USERNAME", "aburihan1")
 SEREY_USER = os.environ.get("SEREY_USERNAME", "raihan123")
 SEREY_PASSWORD = os.environ.get("SEREY_POSTING_KEY")
 
@@ -313,18 +313,16 @@ def find_first_image_url(post_info, body):
 
 
 def handle_category_modal(page):
-    """স্ক্রিনশটের 'Please choose category' মোডাল নিশ্চিতভাবে বাছাই করা"""
+    """ক্যাটাগরি মোডাল হ্যান্ডেল ও ড্রপডাউন নিশ্চিতভাবে বাছাই"""
     print("⏳ ক্যাটাগরি মোডাল আসার অপেক্ষা করা হচ্ছে...", flush=True)
 
     try:
-        # মোডাল দৃশ্যমান হওয়া নিশ্চিত করা
         page.wait_for_selector(
-            ".ant-modal, [role='dialog']", state="visible", timeout=15000
+            ".ant-modal, [role='dialog']", state="visible", timeout=12000
         )
         time.sleep(2)
 
-        # ১. * CATEGORY ড্রপডাউনে মউসডাউন ও ক্লিক ইভেন্ট দেওয়া
-        print("📂 * CATEGORY ড্রপডাউন খোলা হচ্ছে...", flush=True)
+        # ১. * CATEGORY ড্রপডাউনে ক্লিক
         page.evaluate(
             """() => {
             const modal = document.querySelector('.ant-modal, [role="dialog"]');
@@ -339,7 +337,6 @@ def handle_category_modal(page):
         )
         time.sleep(1.5)
 
-        # অপশন নির্বাচন করা
         try:
             page.wait_for_selector(
                 ".ant-select-item-option:visible, [role='option']:visible",
@@ -349,13 +346,13 @@ def handle_category_modal(page):
                 ".ant-select-item-option:visible, [role='option']:visible"
             ).first
             first_opt.click(force=True)
-            print("✅ * CATEGORY অপশন বাছাই সম্পন্ন!", flush=True)
+            print("✅ * CATEGORY বাছাই সম্পন্ন!", flush=True)
         except Exception:
             page.keyboard.press("ArrowDown")
             page.keyboard.press("Enter")
         time.sleep(1.5)
 
-        # ২. SUB CATEGORY থাকলে তাও একইভাবে বাছাই করা
+        # ২. SUB CATEGORY বাছাই
         page.evaluate(
             """() => {
             const modal = document.querySelector('.ant-modal, [role="dialog"]');
@@ -381,9 +378,9 @@ def handle_category_modal(page):
             page.keyboard.press("Enter")
         time.sleep(1.5)
 
-        # ৩. ফাইনাল নীল Publish বাটনে নিশ্চিত ক্লিক
+        # ৩. ফাইনাল Publish বাটনে ক্লিক
         print(
-            "🎯 ক্যাটাগরি মোডালের ফাইনাল নীল Publish বাটনে ক্লিক করা হচ্ছে...",
+            "🎯 ক্যাটাগরি মোডালের নীল Publish বাটনে ক্লিক করা হচ্ছে...",
             flush=True,
         )
         page.evaluate(
@@ -440,7 +437,6 @@ def post_with_browser(title, body, thumbnail_url):
             )
             time.sleep(3)
 
-            # ব্যানার পুরোপুরি মুছে ফেলা
             clear_welcome_banner(page)
 
             # সাইন-ইন নিশ্চিত করা
@@ -451,7 +447,8 @@ def post_with_browser(title, body, thumbnail_url):
                 "⏳ এডিটর এবং ফর্ম লোড হওয়ার অপেক্ষা করা হচ্ছে...", flush=True
             )
             page.wait_for_selector(
-                "div[contenteditable='true'], .ql-editor",
+                "div[contenteditable='true'], .ql-editor,"
+                " [placeholder*='content' i]",
                 state="visible",
                 timeout=30000,
             )
@@ -508,34 +505,54 @@ def post_with_browser(title, body, thumbnail_url):
                             }""")
                     except Exception:
                         pass
-                time.sleep(10)
+                time.sleep(8)
 
             clear_welcome_banner(page)
 
-            # ৩. এডিটরে বডি ও ছবি বসানো
+            # ৩. এডিটরে বডি ও ছবি বসানো (ফেল-সেফ অটো-ব্যাকআপ সহ)
             print("✍️ ব্লগের আসল কন্টেন্ট বসানো হচ্ছে...", flush=True)
             editor = page.locator(
-                "div[contenteditable='true'], .ql-editor"
+                "div[contenteditable='true'], .ql-editor,"
+                " [placeholder*='content' i]"
             ).first
             editor.scroll_into_view_if_needed()
             editor.click(force=True)
+            time.sleep(1)
+
+            # কন্টেন্ট ইনপুট চেষ্টা (HTML ও Markdown)
             page.evaluate(
-                """(html) => {
-                const el = document.querySelector("div[contenteditable='true'], .ql-editor");
+                """([selector, content, html]) => {
+                const el = document.querySelector(selector) || document.querySelector("div[contenteditable='true']");
                 if (el) {
                     el.focus();
-                    document.execCommand('insertHTML', false, html);
-                    if (!el.innerHTML || el.innerHTML.trim() === '') {
-                        el.innerHTML = html;
+                    try { document.execCommand('insertHTML', false, html); } catch(e){}
+                    if (!el.innerText || el.innerText.trim() === '') {
+                        el.innerText = content;
                     }
                     el.dispatchEvent(new Event('input', { bubbles: true }));
                     el.dispatchEvent(new Event('change', { bubbles: true }));
                 }
             }""",
-                formatted_body,
+                [
+                    "div[contenteditable='true'], .ql-editor,"
+                    " [placeholder*='content' i]",
+                    body,
+                    formatted_body,
+                ],
             )
-            time.sleep(3)
+            time.sleep(2)
 
+            # যদি কোনো কারণে কন্টেন্ট বক্স এখনও খালি থাকে, সরাসরি টেক্সট টাইপ করে পূরণ করা
+            if not editor.inner_text().strip():
+                print(
+                    "⚠️ কন্টেন্ট বক্স খালি পাওয়া গেছে, অটো-টাইপিং দিয়ে পূরণ"
+                    " করা হচ্ছে...",
+                    flush=True,
+                )
+                editor.fill(body, force=True)
+                time.sleep(1)
+
+            print("✅ ব্লগের কন্টেন্ট সফলভাবে বসানো হয়েছে!", flush=True)
             clear_welcome_banner(page)
 
             # ৪. প্রথম Publish বাটনে ক্লিক
@@ -550,7 +567,7 @@ def post_with_browser(title, body, thumbnail_url):
             )
             time.sleep(3)
 
-            # ৫. স্ক্রিনশটের 'Please choose category' মোডাল নিশ্চিতভাবে পূরণ ও সাবমিট করা
+            # ৫. ক্যাটাগরি মোডাল হ্যান্ডেল ও ফাইনাল Publish
             handle_category_modal(page)
 
             # ৬. পোস্ট লাইভ হওয়ার অপেক্ষা
