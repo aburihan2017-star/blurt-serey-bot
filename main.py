@@ -7,7 +7,7 @@ import urllib.parse
 from playwright.sync_api import sync_playwright
 import requests
 
-# কনফিগারেশন
+# কনফিগারেশন (প্রয়োজনে aktaruzam123 ও ebrahim123 পরিবর্তন করতে পারেন)
 BLURT_USER = os.environ.get("BLURT_USERNAME", "aburihan1")
 SEREY_USER = os.environ.get("SEREY_USERNAME", "raihan123")
 SEREY_PASSWORD = os.environ.get("SEREY_POSTING_KEY")
@@ -264,8 +264,8 @@ def convert_markdown_to_serey_html(raw_body):
     return "".join(html_parts)
 
 
-def download_safe_image(img_url, target_path):
-    """ব্লার্টের যেকোনো ছবি নিরাপদে ডাউনলোড করা"""
+def download_safe_image(img_url):
+    """ছবির আসল বাইটস দেখে সঠিক ফরম্যাটে (PNG/JPG) থাম্বনেইল সেভ করা"""
     headers = {
         "User-Agent": (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
@@ -281,13 +281,26 @@ def download_safe_image(img_url, target_path):
         try:
             r = requests.get(url, headers=headers, timeout=20)
             if r.status_code == 200 and len(r.content) > 1000:
+                content = r.content
+                # ম্যাজিক বাইট দেখে সঠিক এক্সটেনশন নির্ধারণ
+                if content[:4] == b"\x89PNG":
+                    ext = ".png"
+                elif content[:3] == b"\xff\xd8\xff":
+                    ext = ".jpg"
+                elif b"WEBP" in content[:14]:
+                    ext = ".webp"
+                else:
+                    ext = ".png"
+
+                target_path = os.path.abspath(f"temp_final_thumbnail{ext}")
                 with open(target_path, "wb") as f:
-                    f.write(r.content)
+                    f.write(content)
                 print(
-                    f"✅ থাম্বনেইল ডাউনলোড সফল ({len(r.content)} bytes)",
+                    f"✅ কভার থাম্বনেইল ডাউনলোড সফল ({len(content)} bytes,"
+                    f" {ext})",
                     flush=True,
                 )
-                return True
+                return target_path
         except Exception:
             pass
 
@@ -295,17 +308,17 @@ def download_safe_image(img_url, target_path):
     try:
         r = requests.get(fallback_url, timeout=15)
         if r.status_code == 200:
+            target_path = os.path.abspath("temp_final_thumbnail.jpg")
             with open(target_path, "wb") as f:
                 f.write(r.content)
-            return True
+            return target_path
     except Exception:
         pass
 
-    return False
+    return None
 
 
 def find_first_image_url(post_info, body):
-    """পোস্টের আসল কভার ছবি নির্ভুলভাবে খুঁজে বের করা"""
     try:
         meta_str = post_info.get("json_metadata", "{}")
         meta = json.loads(meta_str) if isinstance(meta_str, str) else meta_str
@@ -431,8 +444,7 @@ def handle_category_modal(page):
 def post_with_browser(title, body, thumbnail_url):
     print("🌐 ভার্চুয়াল ক্রোম ব্রাউজার চালু করা হচ্ছে...", flush=True)
 
-    thumb_file_path = os.path.abspath("temp_final_thumbnail.jpg")
-    download_success = download_safe_image(thumbnail_url, thumb_file_path)
+    thumb_file_path = download_safe_image(thumbnail_url)
     formatted_body = convert_markdown_to_serey_html(body)
 
     with sync_playwright() as p:
@@ -495,72 +507,54 @@ def post_with_browser(title, body, thumbnail_url):
 
             clear_welcome_banner(page)
 
-            # ২. থাম্বনেইল ছবি আপলোড ও (Reset) আসা পর্যন্ত নিশ্চিত অপেক্ষা
-            if download_success and os.path.exists(thumb_file_path):
+            # ২. থাম্বনেইল ছবি আপলোড ও (Reset) নিশ্চিত হওয়া
+            if thumb_file_path and os.path.exists(thumb_file_path):
                 print("🖼️ কভার থাম্বনেইল ছবি আপলোড শুরু হচ্ছে...", flush=True)
-                thumb_uploaded = False
 
-                # মেথড ক: FileChooser দিয়ে আপলোড
-                try:
-                    with page.expect_file_chooser(timeout=5000) as fc_info:
-                        add_elem = (
-                            page.locator("div:has-text('Thumbnail')")
-                            .locator("..")
-                            .locator(".ant-upload, text='Add'")
-                            .first
-                        )
-                        if not add_elem.is_visible():
-                            add_elem = page.locator("text='Add'").first
-                        add_elem.scroll_into_view_if_needed()
-                        add_elem.click(force=True)
-                    file_chooser = fc_info.value
-                    file_chooser.set_files(thumb_file_path)
-                    thumb_uploaded = True
+                # সরাসরি Ant Design-এর থাম্বনেইল ইনপুট ফাইলে সেট করা
+                thumb_input = page.locator(
+                    ".ant-upload-select-picture-card input[type='file'],"
+                    " //div[contains(., 'Thumbnail')]//input[@type='file']"
+                ).first
+                if thumb_input.count() > 0:
+                    thumb_input.set_input_files(thumb_file_path)
                     print(
-                        "✅ FileChooser দিয়ে থাম্বনেইল ফাইল পাঠানো হয়েছে!",
-                        flush=True,
+                        "✅ থাম্বনেইল ইনপুটে ফাইল সেট করা হয়েছে!", flush=True
                     )
-                except Exception as e:
-                    print(f"FileChooser নোটিশ: {e}", flush=True)
-
-                # মেথড খ: ইনপুটে সরাসরি ফাইল সেট করা
-                if not thumb_uploaded:
+                else:
                     try:
-                        thumb_inputs = page.locator(
-                            "div:has-text('Thumbnail') input[type='file'],"
-                            " .ant-upload input[type='file'], input[type='file']"
+                        with page.expect_file_chooser(timeout=4000) as fc_info:
+                            page.locator(
+                                "text='Add', .ant-upload-select-picture-card"
+                            ).first.click(force=True)
+                        fc_info.value.set_files(thumb_file_path)
+                        print(
+                            "✅ FileChooser দিয়ে থাম্বনেইল সেট করা হয়েছে!",
+                            flush=True,
                         )
-                        if thumb_inputs.count() > 0:
-                            target_input = thumb_inputs.last
-                            target_input.set_input_files(thumb_file_path)
-                            page.evaluate("""() => {
-                                document.querySelectorAll("input[type='file']").forEach(inp => {
-                                    inp.dispatchEvent(new Event('change', { bubbles: true }));
-                                });
-                            }""")
-                            print(
-                                "✅ ইনপুটের মাধ্যমে থাম্বনেইল পাঠানো হয়েছে!",
-                                flush=True,
-                            )
                     except Exception as e:
-                        print(f"ইনপুট নোটিশ: {e}", flush=True)
+                        print(f"থাম্বনেইল ক্লিক নোটিশ: {e}", flush=True)
 
-                # সেরি ক্লাউডে থাম্বনেইল সেভ হওয়ার জন্য অপেক্ষা
+                # সেরি ক্লাউডে থাম্বনেইল প্রসেস হয়ে (Reset) আসা পর্যন্ত নিশ্চিত অপেক্ষা
                 print(
-                    "⏳ থাম্বনেইল প্রসেসিং ও (Reset) দৃশ্যমান হওয়ার অপেক্ষা...",
+                    "⏳ থাম্বনেইল ক্লাউডে সেভ ও (Reset) দৃশ্যমান হওয়ার অপেক্ষা...",
                     flush=True,
                 )
-                try:
-                    page.wait_for_selector(
-                        "text='(Reset)', div:has-text('(Reset)')", timeout=15000
-                    )
-                    print(
-                        "🎉 কভার থাম্বনেইল সফলভাবে ক্লাউডে সেভ হয়েছে ((Reset)"
-                        " দৃশ্যমান)!",
-                        flush=True,
-                    )
-                except Exception:
-                    time.sleep(8)
+                for _ in range(15):
+                    time.sleep(1)
+                    if (
+                        page.locator("text='(Reset)'").count() > 0
+                        or page.locator(
+                            ".ant-upload-list-item, div:has-text('(Reset)')"
+                        ).count()
+                        > 0
+                    ):
+                        print(
+                            "🎉 কভার থাম্বনেইল সফলভাবে ক্লাউডে সেভ হয়েছে ((Reset)"
+                            " দৃশ্যমান)!",
+                            flush=True,
+                        )
+                        break
 
             clear_welcome_banner(page)
 
@@ -647,7 +641,7 @@ def post_with_browser(title, body, thumbnail_url):
                 pass
         finally:
             browser.close()
-            if os.path.exists(thumb_file_path):
+            if thumb_file_path and os.path.exists(thumb_file_path):
                 try:
                     os.remove(thumb_file_path)
                 except Exception:
