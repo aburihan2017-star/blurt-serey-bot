@@ -1,6 +1,5 @@
 {
   "queue": [
-    "the-dar-gottem-gearnut-card",
     "my-vengeful-monk-card-leveling",
     "barashkukor-card-purchase-features",
     "a-memorable-moment-in-the",
@@ -61,7 +60,10 @@
     "hexagonal-pored-polypore",
     "today-pack-opening-in-splinterlands",
     "splinterlands-weekly-fortune-draw-small",
-    "buying-a-new-card-lord"
+    "buying-a-new-card-lord",
+    "the-dar-gottem-gearnut-card"
   ],
-  "timestamps": []
+  "timestamps": [
+    1798281700.7302513
+  ]
 }
