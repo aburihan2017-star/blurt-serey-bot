@@ -22,8 +22,9 @@ BLURT_NODES = [
 ]
 
 DATA_FILE = "automation_data.json"
-MAX_DAILY_POSTS = 10
-DAY_IN_SECONDS = 72000
+# আপনার নির্দেশ অনুযায়ী ২৪ ঘণ্টায় ঠিক ২টি পোস্ট
+MAX_DAILY_POSTS = 2
+DAY_IN_SECONDS = 86400
 
 BASE_HEADERS = {
     "User-Agent": (
@@ -266,11 +267,10 @@ def convert_markdown_to_serey_html(raw_body):
 
 
 def download_safe_image(img_url):
-    """AI Studio Base64 এবং সাধারণ ছবি নির্ভুলভাবে ফাইলে তৈরি করা"""
+    """AI Studio Base64 এবং সাধারণ ইমেজ ফাইল তৈরি"""
     if not img_url:
         return None
 
-    # ১. AI Studio Base64 ছবি হলে ডিকোড করা
     if str(img_url).startswith("data:image"):
         try:
             header, b64_data = img_url.split(",", 1)
@@ -279,16 +279,10 @@ def download_safe_image(img_url):
             target_path = os.path.abspath(f"temp_final_thumbnail{ext}")
             with open(target_path, "wb") as f:
                 f.write(img_bytes)
-            print(
-                f"✅ AI Studio Base64 থাম্বনেইল সফলভাবে তৈরি হয়েছে"
-                f" ({len(img_bytes)} bytes)",
-                flush=True,
-            )
             return target_path
-        except Exception as e:
-            print(f"Base64 ডিকোড নোটিশ: {e}", flush=True)
+        except Exception:
+            pass
 
-    # ২. সাধারণ URL হলে ডাউনলোড করা
     headers = {
         "User-Agent": (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
@@ -317,11 +311,6 @@ def download_safe_image(img_url):
                 target_path = os.path.abspath(f"temp_final_thumbnail{ext}")
                 with open(target_path, "wb") as f:
                     f.write(content)
-                print(
-                    f"✅ কভার থাম্বনেইল ডাউনলোড সফল ({len(content)} bytes,"
-                    f" {ext})",
-                    flush=True,
-                )
                 return target_path
         except Exception:
             pass
@@ -350,16 +339,10 @@ def find_first_image_url(post_info, body):
             if first_img.startswith("http") or first_img.startswith(
                 "data:image"
             ):
-                print(
-                    "🖼️ Metadata থেকে আসল কভার ফটো পাওয়া গেছে:"
-                    f" {first_img[:60]}...",
-                    flush=True,
-                )
                 return first_img
     except Exception:
         pass
 
-    # বডি থেকে Base64 ছবি খোঁজা
     b64_match = re.search(
         r'(data:image\/[a-zA-Z]+;base64,[A-Za-z0-9+/=]+)', body
     )
@@ -394,7 +377,6 @@ def find_first_image_url(post_info, body):
 
 
 def select_smart_category(page, selector_index, target_keywords, exclude_words):
-    """ড্রপডাউন খুলে নির্দিষ্ট সঠিক অপশন বাছাই করা (ফুটবল পুরোপুরি এড়িয়ে)"""
     page.evaluate(
         """(idx) => {
         const modal = document.querySelector('.ant-modal, [role="dialog"]');
@@ -419,30 +401,18 @@ def select_smart_category(page, selector_index, target_keywords, exclude_words):
     if count > 0:
         for i in range(count):
             opt_text = options.nth(i).inner_text().strip().lower()
-            # যদি নিষিদ্ধ শব্দ থাকে (যেমন football) তবে তা বাদ দেওয়া
             if any(ex in opt_text for ex in exclude_words):
                 continue
             if any(k.lower() in opt_text for k in target_keywords):
                 options.nth(i).click(force=True)
-                print(
-                    f"✅ ড্রপডাউন {selector_index+1}: সঠিক অপশন নির্বাচিত ->"
-                    f" {opt_text}",
-                    flush=True,
-                )
                 clicked = True
                 break
 
         if not clicked:
-            # উপযুক্ত অপশন না পেলে প্রথম অপশন (যদি তা নিষিদ্ধ না হয়)
             for i in range(count):
                 opt_text = options.nth(i).inner_text().strip().lower()
                 if not any(ex in opt_text for ex in exclude_words):
                     options.nth(i).click(force=True)
-                    print(
-                        f"ℹ️ ড্রপডাউন {selector_index+1}: নিরাপদ অপশন নির্বাচিত"
-                        f" -> {opt_text}",
-                        flush=True,
-                    )
                     clicked = True
                     break
     else:
@@ -456,7 +426,6 @@ def handle_category_modal(page, title, body):
     print("⏳ ক্যাটাগরি মোডাল হ্যান্ডেল করা হচ্ছে...", flush=True)
     text = (title + " " + body).lower()
 
-    # পোস্টের ধরন অনুযায়ী কি-ওয়ার্ড নির্ধারণ (ফুটবল নিষিদ্ধ)
     exclude_words = ["football", "soccer"]
     if any(
         w in text
@@ -475,22 +444,29 @@ def handle_category_modal(page, title, body):
         sub_cat_keywords = ["daily", "life", "general"]
 
     try:
-        page.wait_for_selector(
-            ".ant-modal, [role='dialog']", state="visible", timeout=12000
-        )
+        # ১. যদি দৈনিক ৫-পোস্ট লিমিট মোডাল আসে (You've reached your daily limit)
         time.sleep(2)
+        if page.locator("text=/reached your daily limit/i").count() > 0:
+            print(
+                "⚠️ Serey-র দৈনিক ৫টি পোস্টের সীমা পূর্ণ হয়েছে! 'Schedule post'"
+                " বাটনে ক্লিক করে আগামীকালের জন্য শিডিউল করা হচ্ছে...",
+                flush=True,
+            )
+            sched_btn = page.locator("button:has-text('Schedule post')").first
+            if sched_btn.is_visible():
+                sched_btn.click(force=True)
+                time.sleep(3)
+                return True
 
-        # ১. CATEGORY বাছাই
+        page.wait_for_selector(
+            ".ant-modal, [role='dialog']", state="visible", timeout=8000
+        )
+        time.sleep(1.5)
+
         select_smart_category(page, 0, cat_keywords, exclude_words)
-
-        # ২. SUB CATEGORY বাছাই (এখানে Gaming/Esports বাছাই করবে, Football কখনোই নয়)
         select_smart_category(page, 1, sub_cat_keywords, exclude_words)
 
-        # ৩. ফাইনাল Publish বাটনে ক্লিক
-        print(
-            "🎯 ক্যাটাগরি মোডালের নীল Publish বাটনে ক্লিক করা হচ্ছে...",
-            flush=True,
-        )
+        # ফাইনাল Publish বাটনে ক্লিক
         page.evaluate(
             """() => {
             const modal = document.querySelector('.ant-modal, [role="dialog"]');
@@ -549,9 +525,6 @@ def post_with_browser(title, body, thumbnail_url):
             perform_serey_login(page)
             clear_welcome_banner(page)
 
-            print(
-                "⏳ এডিটর এবং ফর্ম লোড হওয়ার অপেক্ষা করা হচ্ছে...", flush=True
-            )
             page.wait_for_selector(
                 "div[contenteditable='true'], .ql-editor,"
                 " [placeholder*='content' i]",
@@ -574,49 +547,34 @@ def post_with_browser(title, body, thumbnail_url):
 
             clear_welcome_banner(page)
 
-            # ২. থাম্বনেইল ছবি আপলোড (FileChooser ও Input নিশ্চিতভাবে ট্রিগার করা)
+            # ২. থাম্বনেইল ছবি আপলোড
             if thumb_file_path and os.path.exists(thumb_file_path):
                 print(
-                    "🖼️ কভার থাম্বনেইল ছবি আপলোড শুরু হচ্ছে...", flush=True
+                    "🖼️ কভার থাম্বনেইল ছবি আপলোড করা হচ্ছে...", flush=True
                 )
-                uploaded = False
-
-                # পদ্ধতি ক: ডাইরেক্ট ইনপুট ফাইল সেট
                 try:
-                    file_input = page.locator(
-                        ".ant-upload input[type='file'],"
-                        " div:has-text('Thumbnail') input[type='file']"
-                    ).first
-                    if file_input.count() > 0:
-                        file_input.set_input_files(thumb_file_path)
-                        uploaded = True
-                        print(
-                            "✅ থাম্বনেইল ইনপুটে ফাইল সেট করা হয়েছে!", flush=True
-                        )
+                    # ফাইল ইনপুট উপাদান সরাসরি টার্গেট করে আপলোড
+                    page.set_input_files(
+                        "div:has-text('Thumbnail') input[type='file'],"
+                        " .ant-upload input[type='file'], input[type='file']",
+                        thumb_file_path,
+                    )
+                    print(
+                        "✅ থাম্বনেইল ফাইলে সফলভাবে সেট করা হয়েছে!", flush=True
+                    )
                 except Exception:
-                    pass
-
-                # পদ্ধতি খ: Add বাটনে FileChooser
-                if not uploaded:
                     try:
-                        add_card = page.locator(
-                            "text='Add', .ant-upload-select-picture-card"
-                        ).first
+                        add_card = page.locator("text='Add'").first
                         if add_card.is_visible():
                             with page.expect_file_chooser(
-                                timeout=6000
+                                timeout=4000
                             ) as fc_info:
                                 add_card.click(force=True)
                             fc_info.value.set_files(thumb_file_path)
-                            print(
-                                "✅ FileChooser দিয়ে থাম্বনেইল ফাইল নির্বাচন"
-                                " সফল!",
-                                flush=True,
-                            )
                     except Exception as e:
                         print(f"FileChooser নোটিশ: {e}", flush=True)
 
-                # সেরি ক্লাউডে থাম্বনেইল প্রসেস হয়ে (Reset) আসা নিশ্চিত করা
+                # সেরি ক্লাউডে আপলোড হওয়া ও (Reset) দৃশ্যমান হওয়ার নিশ্চিত অপেক্ষা
                 print(
                     "⏳ থাম্বনেইল ক্লাউডে সেভ ও (Reset) দৃশ্যমান হওয়ার অপেক্ষা...",
                     flush=True,
@@ -745,9 +703,11 @@ def main():
         if current_time - t < DAY_IN_SECONDS
     ]
 
+    # আপনার নির্দেশ অনুযায়ী দিনে ঠিক ২টি পোস্ট
     if len(data["timestamps"]) >= MAX_DAILY_POSTS:
         print(
-            f"আজকের দৈনিক সীমা ({MAX_DAILY_POSTS} টি পোস্ট) পূর্ণ হয়েছে।",
+            f"আজকের দৈনিক সীমা ({MAX_DAILY_POSTS} টি পোস্ট) পূর্ণ হয়েছে।"
+            " পরবর্তী ২৪ ঘণ্টার জন্য অপেক্ষা করা হচ্ছে।",
             flush=True,
         )
         return
