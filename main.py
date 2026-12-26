@@ -1,3 +1,4 @@
+import base64
 from datetime import datetime, timedelta
 import json
 import os
@@ -7,7 +8,7 @@ import urllib.parse
 from playwright.sync_api import sync_playwright
 import requests
 
-# কনফিগারেশন
+# কনফিগারেশন (প্রয়োজনে aktaruzam123 ও ebrahim123 দিয়ে পরিবর্তন করতে পারেন)
 BLURT_USER = os.environ.get("BLURT_USERNAME", "aburihan1")
 SEREY_USER = os.environ.get("SEREY_USERNAME", "raihan123")
 SEREY_PASSWORD = os.environ.get("SEREY_POSTING_KEY")
@@ -265,7 +266,29 @@ def convert_markdown_to_serey_html(raw_body):
 
 
 def download_safe_image(img_url):
-    """ছবির আসল বাইটস দেখে সঠিক ফরম্যাটে (PNG/JPG) থাম্বনেইল সেভ করা"""
+    """AI Studio Base64 এবং সাধারণ ছবি নির্ভুলভাবে ফাইলে তৈরি করা"""
+    if not img_url:
+        return None
+
+    # ১. AI Studio Base64 ছবি হলে ডিকোড করা
+    if str(img_url).startswith("data:image"):
+        try:
+            header, b64_data = img_url.split(",", 1)
+            img_bytes = base64.b64decode(b64_data)
+            ext = ".png" if "png" in header else ".jpg"
+            target_path = os.path.abspath(f"temp_final_thumbnail{ext}")
+            with open(target_path, "wb") as f:
+                f.write(img_bytes)
+            print(
+                f"✅ AI Studio Base64 থাম্বনেইল সফলভাবে তৈরি হয়েছে"
+                f" ({len(img_bytes)} bytes)",
+                flush=True,
+            )
+            return target_path
+        except Exception as e:
+            print(f"Base64 ডিকোড নোটিশ: {e}", flush=True)
+
+    # ২. সাধারণ URL হলে ডাউনলোড করা
     headers = {
         "User-Agent": (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
@@ -322,25 +345,39 @@ def find_first_image_url(post_info, body):
         meta_str = post_info.get("json_metadata", "{}")
         meta = json.loads(meta_str) if isinstance(meta_str, str) else meta_str
         images = meta.get("image", [])
-        if images and len(images) > 0 and images[0].startswith("http"):
-            print(
-                f"🖼️ Metadata থেকে আসল কভার ফটো পাওয়া গেছে: {images[0]}",
-                flush=True,
-            )
-            return images[0]
+        if images and len(images) > 0:
+            first_img = str(images[0]).strip()
+            if first_img.startswith("http") or first_img.startswith(
+                "data:image"
+            ):
+                print(
+                    "🖼️ Metadata থেকে আসল কভার ফটো পাওয়া গেছে:"
+                    f" {first_img[:60]}...",
+                    flush=True,
+                )
+                return first_img
     except Exception:
         pass
+
+    # বডি থেকে Base64 ছবি খোঁজা
+    b64_match = re.search(
+        r'(data:image\/[a-zA-Z]+;base64,[A-Za-z0-9+/=]+)', body
+    )
+    if b64_match:
+        return b64_match.group(1).strip()
 
     md_match = re.search(
         r"!\[.*?\]\s*\(\s*([^\s\)\"\']+)\s*\)", body, re.DOTALL
     )
     if md_match:
         url = md_match.group(1).strip()
-        if url.startswith("http"):
+        if url.startswith("http") or url.startswith("data:image"):
             return url
 
     html_match = re.search(
-        r'<img[^>]+src=["\'](https?://[^"\']+)["\']', body, re.IGNORECASE
+        r'<img[^>]+src=["\'](https?://[^"\']+|data:image\/[^"\']+)["\']',
+        body,
+        re.IGNORECASE,
     )
     if html_match:
         return html_match.group(1).strip()
@@ -356,8 +393,8 @@ def find_first_image_url(post_info, body):
     return "https://images.unsplash.com/photo-1509391365360-2e959784a276?w=1200&auto=format&fit=crop&q=80"
 
 
-def select_smart_category(page, selector_index, target_keywords):
-    """ড্রপডাউন খুলে নির্দিষ্ট সঠিক অপশন খুঁজে নিয়ে ক্লিক করা"""
+def select_smart_category(page, selector_index, target_keywords, exclude_words):
+    """ড্রপডাউন খুলে নির্দিষ্ট সঠিক অপশন বাছাই করা (ফুটবল পুরোপুরি এড়িয়ে)"""
     page.evaluate(
         """(idx) => {
         const modal = document.querySelector('.ant-modal, [role="dialog"]');
@@ -382,6 +419,9 @@ def select_smart_category(page, selector_index, target_keywords):
     if count > 0:
         for i in range(count):
             opt_text = options.nth(i).inner_text().strip().lower()
+            # যদি নিষিদ্ধ শব্দ থাকে (যেমন football) তবে তা বাদ দেওয়া
+            if any(ex in opt_text for ex in exclude_words):
+                continue
             if any(k.lower() in opt_text for k in target_keywords):
                 options.nth(i).click(force=True)
                 print(
@@ -393,13 +433,18 @@ def select_smart_category(page, selector_index, target_keywords):
                 break
 
         if not clicked:
-            fallback_text = options.first.inner_text().strip()
-            options.first.click(force=True)
-            print(
-                f"ℹ️ ড্রপডাউন {selector_index+1}: প্রথম অপশন নির্বাচিত ->"
-                f" {fallback_text}",
-                flush=True,
-            )
+            # উপযুক্ত অপশন না পেলে প্রথম অপশন (যদি তা নিষিদ্ধ না হয়)
+            for i in range(count):
+                opt_text = options.nth(i).inner_text().strip().lower()
+                if not any(ex in opt_text for ex in exclude_words):
+                    options.nth(i).click(force=True)
+                    print(
+                        f"ℹ️ ড্রপডাউন {selector_index+1}: নিরাপদ অপশন নির্বাচিত"
+                        f" -> {opt_text}",
+                        flush=True,
+                    )
+                    clicked = True
+                    break
     else:
         page.keyboard.press("ArrowDown")
         page.keyboard.press("Enter")
@@ -411,12 +456,13 @@ def handle_category_modal(page, title, body):
     print("⏳ ক্যাটাগরি মোডাল হ্যান্ডেল করা হচ্ছে...", flush=True)
     text = (title + " " + body).lower()
 
-    # পোস্টের ধরন অনুযায়ী কি-ওয়ার্ড নির্ধারণ
+    # পোস্টের ধরন অনুযায়ী কি-ওয়ার্ড নির্ধারণ (ফুটবল নিষিদ্ধ)
+    exclude_words = ["football", "soccer"]
     if any(
         w in text
         for w in "splinterlands game card battle sports quest pack".split()
     ):
-        cat_keywords = ["sports", "gaming", "games", "entertainment"]
+        cat_keywords = ["gaming", "games", "sports", "entertainment"]
         sub_cat_keywords = ["gaming", "esports", "games", "general"]
     elif any(w in text for w in "photo photography camera nature flower".split()):
         cat_keywords = ["photography", "art", "photos"]
@@ -435,10 +481,10 @@ def handle_category_modal(page, title, body):
         time.sleep(2)
 
         # ১. CATEGORY বাছাই
-        select_smart_category(page, 0, cat_keywords)
+        select_smart_category(page, 0, cat_keywords, exclude_words)
 
-        # ২. SUB CATEGORY বাছাই (এখানে Gaming/Esports বাছাই করবে, Football নয়!)
-        select_smart_category(page, 1, sub_cat_keywords)
+        # ২. SUB CATEGORY বাছাই (এখানে Gaming/Esports বাছাই করবে, Football কখনোই নয়)
+        select_smart_category(page, 1, sub_cat_keywords, exclude_words)
 
         # ৩. ফাইনাল Publish বাটনে ক্লিক
         print(
@@ -528,26 +574,47 @@ def post_with_browser(title, body, thumbnail_url):
 
             clear_welcome_banner(page)
 
-            # ২. থাম্বনেইল ছবি সরাসরি 'Add' বাটনে ক্লিক করে আপলোড
+            # ২. থাম্বনেইল ছবি আপলোড (FileChooser ও Input নিশ্চিতভাবে ট্রিগার করা)
             if thumb_file_path and os.path.exists(thumb_file_path):
                 print(
-                    "🖼️ কভার থাম্বনেইল ছবি 'Add' বাটনে আপলোড হচ্ছে...",
-                    flush=True,
+                    "🖼️ কভার থাম্বনেইল ছবি আপলোড শুরু হচ্ছে...", flush=True
                 )
+                uploaded = False
+
+                # পদ্ধতি ক: ডাইরেক্ট ইনপুট ফাইল সেট
                 try:
-                    add_btn = page.locator("text='Add'").first
-                    if add_btn.is_visible():
-                        with page.expect_file_chooser(timeout=6000) as fc_info:
-                            add_btn.scroll_into_view_if_needed()
-                            add_btn.click(force=True)
-                        fc_info.value.set_files(thumb_file_path)
+                    file_input = page.locator(
+                        ".ant-upload input[type='file'],"
+                        " div:has-text('Thumbnail') input[type='file']"
+                    ).first
+                    if file_input.count() > 0:
+                        file_input.set_input_files(thumb_file_path)
+                        uploaded = True
                         print(
-                            "✅ FileChooser দিয়ে থাম্বনেইল ফাইল সফলভাবে দেওয়া"
-                            " হয়েছে!",
-                            flush=True,
+                            "✅ থাম্বনেইল ইনপুটে ফাইল সেট করা হয়েছে!", flush=True
                         )
-                except Exception as e:
-                    print(f"FileChooser নোটিশ: {e}", flush=True)
+                except Exception:
+                    pass
+
+                # পদ্ধতি খ: Add বাটনে FileChooser
+                if not uploaded:
+                    try:
+                        add_card = page.locator(
+                            "text='Add', .ant-upload-select-picture-card"
+                        ).first
+                        if add_card.is_visible():
+                            with page.expect_file_chooser(
+                                timeout=6000
+                            ) as fc_info:
+                                add_card.click(force=True)
+                            fc_info.value.set_files(thumb_file_path)
+                            print(
+                                "✅ FileChooser দিয়ে থাম্বনেইল ফাইল নির্বাচন"
+                                " সফল!",
+                                flush=True,
+                            )
+                    except Exception as e:
+                        print(f"FileChooser নোটিশ: {e}", flush=True)
 
                 # সেরি ক্লাউডে থাম্বনেইল প্রসেস হয়ে (Reset) আসা নিশ্চিত করা
                 print(
@@ -556,7 +623,13 @@ def post_with_browser(title, body, thumbnail_url):
                 )
                 for s in range(15):
                     time.sleep(1)
-                    if page.locator("text='(Reset)'").count() > 0:
+                    if (
+                        page.locator("text='(Reset)'").count() > 0
+                        or page.locator(
+                            ".ant-upload-list-item, div:has-text('(Reset)')"
+                        ).count()
+                        > 0
+                    ):
                         print(
                             f"🎉 কভার থাম্বনেইল সফলভাবে সেভ হয়েছে ({s+1}s)!"
                             " ((Reset) দৃশ্যমান)",
@@ -703,7 +776,7 @@ def main():
     first_image_url = find_first_image_url(post_info, body)
 
     print(f"\nপ্রসেস করা হচ্ছে: {title}", flush=True)
-    print(f"🖼️ পোস্টের প্রথম ছবি (থাম্বনেইল): {first_image_url}", flush=True)
+    print(f"🖼️ পোস্টের প্রথম ছবি (থাম্বনেইল): {first_image_url[:60]}...", flush=True)
 
     success = post_with_browser(title, body, first_image_url)
 
