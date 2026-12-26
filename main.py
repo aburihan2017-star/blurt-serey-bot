@@ -7,7 +7,7 @@ import urllib.parse
 from playwright.sync_api import sync_playwright
 import requests
 
-# কনফিগারেশন (প্রয়োজনে aktaruzam123 ও ebrahim123 পরিবর্তন করতে পারেন)
+# কনফিগারেশন
 BLURT_USER = os.environ.get("BLURT_USERNAME", "aburihan1")
 SEREY_USER = os.environ.get("SEREY_USERNAME", "raihan123")
 SEREY_PASSWORD = os.environ.get("SEREY_POSTING_KEY")
@@ -282,7 +282,6 @@ def download_safe_image(img_url):
             r = requests.get(url, headers=headers, timeout=20)
             if r.status_code == 200 and len(r.content) > 1000:
                 content = r.content
-                # ম্যাজিক বাইট দেখে সঠিক এক্সটেনশন নির্ধারণ
                 if content[:4] == b"\x89PNG":
                     ext = ".png"
                 elif content[:3] == b"\xff\xd8\xff":
@@ -357,8 +356,77 @@ def find_first_image_url(post_info, body):
     return "https://images.unsplash.com/photo-1509391365360-2e959784a276?w=1200&auto=format&fit=crop&q=80"
 
 
-def handle_category_modal(page):
-    print("⏳ ক্যাটাগরি মোডাল আসার অপেক্ষা করা হচ্ছে...", flush=True)
+def select_smart_category(page, selector_index, target_keywords):
+    """ড্রপডাউন খুলে নির্দিষ্ট সঠিক অপশন খুঁজে নিয়ে ক্লিক করা"""
+    page.evaluate(
+        """(idx) => {
+        const modal = document.querySelector('.ant-modal, [role="dialog"]');
+        if (modal) {
+            const selectors = modal.querySelectorAll('.ant-select-selector');
+            if (selectors.length > idx) {
+                selectors[idx].dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+                selectors[idx].click();
+            }
+        }
+    }""",
+        selector_index,
+    )
+    time.sleep(1.5)
+
+    options = page.locator(
+        ".ant-select-item-option:visible, [role='option']:visible"
+    )
+    count = options.count()
+
+    clicked = False
+    if count > 0:
+        for i in range(count):
+            opt_text = options.nth(i).inner_text().strip().lower()
+            if any(k.lower() in opt_text for k in target_keywords):
+                options.nth(i).click(force=True)
+                print(
+                    f"✅ ড্রপডাউন {selector_index+1}: সঠিক অপশন নির্বাচিত ->"
+                    f" {opt_text}",
+                    flush=True,
+                )
+                clicked = True
+                break
+
+        if not clicked:
+            fallback_text = options.first.inner_text().strip()
+            options.first.click(force=True)
+            print(
+                f"ℹ️ ড্রপডাউন {selector_index+1}: প্রথম অপশন নির্বাচিত ->"
+                f" {fallback_text}",
+                flush=True,
+            )
+    else:
+        page.keyboard.press("ArrowDown")
+        page.keyboard.press("Enter")
+
+    time.sleep(1)
+
+
+def handle_category_modal(page, title, body):
+    print("⏳ ক্যাটাগরি মোডাল হ্যান্ডেল করা হচ্ছে...", flush=True)
+    text = (title + " " + body).lower()
+
+    # পোস্টের ধরন অনুযায়ী কি-ওয়ার্ড নির্ধারণ
+    if any(
+        w in text
+        for w in "splinterlands game card battle sports quest pack".split()
+    ):
+        cat_keywords = ["sports", "gaming", "games", "entertainment"]
+        sub_cat_keywords = ["gaming", "esports", "games", "general"]
+    elif any(w in text for w in "photo photography camera nature flower".split()):
+        cat_keywords = ["photography", "art", "photos"]
+        sub_cat_keywords = ["nature", "landscape", "general", "photography"]
+    elif any(w in text for w in "crypto bitcoin blurt hive token".split()):
+        cat_keywords = ["crypto", "technology", "blockchain"]
+        sub_cat_keywords = ["crypto", "blockchain", "general"]
+    else:
+        cat_keywords = ["lifestyle", "daily", "general"]
+        sub_cat_keywords = ["daily", "life", "general"]
 
     try:
         page.wait_for_selector(
@@ -366,60 +434,13 @@ def handle_category_modal(page):
         )
         time.sleep(2)
 
-        page.evaluate(
-            """() => {
-            const modal = document.querySelector('.ant-modal, [role="dialog"]');
-            if (modal) {
-                const selectors = modal.querySelectorAll('.ant-select-selector');
-                if (selectors.length > 0) {
-                    selectors[0].dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-                    selectors[0].click();
-                }
-            }
-        }"""
-        )
-        time.sleep(1.5)
+        # ১. CATEGORY বাছাই
+        select_smart_category(page, 0, cat_keywords)
 
-        try:
-            page.wait_for_selector(
-                ".ant-select-item-option:visible, [role='option']:visible",
-                timeout=4000,
-            )
-            first_opt = page.locator(
-                ".ant-select-item-option:visible, [role='option']:visible"
-            ).first
-            first_opt.click(force=True)
-            print("✅ * CATEGORY বাছাই সম্পন্ন!", flush=True)
-        except Exception:
-            page.keyboard.press("ArrowDown")
-            page.keyboard.press("Enter")
-        time.sleep(1.5)
+        # ২. SUB CATEGORY বাছাই (এখানে Gaming/Esports বাছাই করবে, Football নয়!)
+        select_smart_category(page, 1, sub_cat_keywords)
 
-        page.evaluate(
-            """() => {
-            const modal = document.querySelector('.ant-modal, [role="dialog"]');
-            if (modal) {
-                const selectors = modal.querySelectorAll('.ant-select-selector');
-                if (selectors.length > 1) {
-                    selectors[1].dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-                    selectors[1].click();
-                }
-            }
-        }"""
-        )
-        time.sleep(1.5)
-
-        try:
-            sub_opt = page.locator(
-                ".ant-select-item-option:visible, [role='option']:visible"
-            ).first
-            if sub_opt.is_visible():
-                sub_opt.click(force=True)
-        except Exception:
-            page.keyboard.press("ArrowDown")
-            page.keyboard.press("Enter")
-        time.sleep(1.5)
-
+        # ৩. ফাইনাল Publish বাটনে ক্লিক
         print(
             "🎯 ক্যাটাগরি মোডালের নীল Publish বাটনে ক্লিক করা হচ্ছে...",
             flush=True,
@@ -507,51 +528,38 @@ def post_with_browser(title, body, thumbnail_url):
 
             clear_welcome_banner(page)
 
-            # ২. থাম্বনেইল ছবি আপলোড ও (Reset) নিশ্চিত হওয়া
+            # ২. থাম্বনেইল ছবি সরাসরি 'Add' বাটনে ক্লিক করে আপলোড
             if thumb_file_path and os.path.exists(thumb_file_path):
-                print("🖼️ কভার থাম্বনেইল ছবি আপলোড শুরু হচ্ছে...", flush=True)
-
-                # সরাসরি Ant Design-এর থাম্বনেইল ইনপুট ফাইলে সেট করা
-                thumb_input = page.locator(
-                    ".ant-upload-select-picture-card input[type='file'],"
-                    " //div[contains(., 'Thumbnail')]//input[@type='file']"
-                ).first
-                if thumb_input.count() > 0:
-                    thumb_input.set_input_files(thumb_file_path)
-                    print(
-                        "✅ থাম্বনেইল ইনপুটে ফাইল সেট করা হয়েছে!", flush=True
-                    )
-                else:
-                    try:
-                        with page.expect_file_chooser(timeout=4000) as fc_info:
-                            page.locator(
-                                "text='Add', .ant-upload-select-picture-card"
-                            ).first.click(force=True)
+                print(
+                    "🖼️ কভার থাম্বনেইল ছবি 'Add' বাটনে আপলোড হচ্ছে...",
+                    flush=True,
+                )
+                try:
+                    add_btn = page.locator("text='Add'").first
+                    if add_btn.is_visible():
+                        with page.expect_file_chooser(timeout=6000) as fc_info:
+                            add_btn.scroll_into_view_if_needed()
+                            add_btn.click(force=True)
                         fc_info.value.set_files(thumb_file_path)
                         print(
-                            "✅ FileChooser দিয়ে থাম্বনেইল সেট করা হয়েছে!",
+                            "✅ FileChooser দিয়ে থাম্বনেইল ফাইল সফলভাবে দেওয়া"
+                            " হয়েছে!",
                             flush=True,
                         )
-                    except Exception as e:
-                        print(f"থাম্বনেইল ক্লিক নোটিশ: {e}", flush=True)
+                except Exception as e:
+                    print(f"FileChooser নোটিশ: {e}", flush=True)
 
-                # সেরি ক্লাউডে থাম্বনেইল প্রসেস হয়ে (Reset) আসা পর্যন্ত নিশ্চিত অপেক্ষা
+                # সেরি ক্লাউডে থাম্বনেইল প্রসেস হয়ে (Reset) আসা নিশ্চিত করা
                 print(
                     "⏳ থাম্বনেইল ক্লাউডে সেভ ও (Reset) দৃশ্যমান হওয়ার অপেক্ষা...",
                     flush=True,
                 )
-                for _ in range(15):
+                for s in range(15):
                     time.sleep(1)
-                    if (
-                        page.locator("text='(Reset)'").count() > 0
-                        or page.locator(
-                            ".ant-upload-list-item, div:has-text('(Reset)')"
-                        ).count()
-                        > 0
-                    ):
+                    if page.locator("text='(Reset)'").count() > 0:
                         print(
-                            "🎉 কভার থাম্বনেইল সফলভাবে ক্লাউডে সেভ হয়েছে ((Reset)"
-                            " দৃশ্যমান)!",
+                            f"🎉 কভার থাম্বনেইল সফলভাবে সেভ হয়েছে ({s+1}s)!"
+                            " ((Reset) দৃশ্যমান)",
                             flush=True,
                         )
                         break
@@ -606,7 +614,7 @@ def post_with_browser(title, body, thumbnail_url):
             time.sleep(4)
 
             # ৫. ক্যাটাগরি মোডাল হ্যান্ডেল ও ফাইনাল Publish
-            handle_category_modal(page)
+            handle_category_modal(page, title, body)
 
             # ৬. পোস্ট লাইভ হওয়ার অপেক্ষা
             print("⏳ পোস্ট লাইভ হওয়ার অপেক্ষা করা হচ্ছে...", flush=True)
