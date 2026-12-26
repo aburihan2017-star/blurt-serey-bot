@@ -7,7 +7,7 @@ import urllib.parse
 from playwright.sync_api import sync_playwright
 import requests
 
-# কনফিগারেশন (প্রয়োজনে aktaruzam123 ও ebrahim123 দিয়ে পরিবর্তন করতে পারেন)
+# কনফিগারেশন
 BLURT_USER = os.environ.get("BLURT_USERNAME", "aburihan1")
 SEREY_USER = os.environ.get("SEREY_USERNAME", "raihan123")
 SEREY_PASSWORD = os.environ.get("SEREY_POSTING_KEY")
@@ -214,12 +214,9 @@ def make_safe_image_url(url):
 
 
 def convert_markdown_to_serey_html(raw_body):
-    """ব্লার্টের মার্কডাউন এবং ছবিকে সরাসরি সুন্দর লাইভ এইচটিএমএল-এ রূপান্তর"""
-    # ১. div ও center ট্যাগ পরিষ্কার করা
     text = re.sub(r"</?div[^>]*>", "", raw_body, flags=re.IGNORECASE)
     text = re.sub(r"</?center[^>]*>", "", text, flags=re.IGNORECASE)
 
-    # ২. ![alt](url) ছবিকে আসল <img> ট্যাগে রূপান্তর
     def replace_img(match):
         img_url = match.group(1).strip()
         safe_url = make_safe_image_url(img_url)
@@ -232,7 +229,6 @@ def convert_markdown_to_serey_html(raw_body):
         flags=re.DOTALL,
     )
 
-    # ৩. সরাসরি থাকা ইমেজ লিংকগুলোকে আসল ছবিতে রূপান্তর
     def replace_standalone_img(match):
         img_url = match.group(0).strip()
         safe_url = make_safe_image_url(img_url)
@@ -245,12 +241,10 @@ def convert_markdown_to_serey_html(raw_body):
         flags=re.MULTILINE | re.IGNORECASE,
     )
 
-    # ৪. বোল্ড ও ইতালিক টেক্সট ফরম্যাট
     text = re.sub(r"\*\*\*(.+?)\*\*\*", r"<strong><em>\1</em></strong>", text)
     text = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", text)
     text = re.sub(r"\*(.+?)\*", r"<em>\1</em>", text)
 
-    # ৫. প্যারাগ্রাফ সুন্দরভাবে সাজানো
     paragraphs = text.split("\n\n")
     html_parts = []
     for p in paragraphs:
@@ -271,31 +265,31 @@ def convert_markdown_to_serey_html(raw_body):
 
 
 def download_safe_image(img_url, target_path):
+    """ব্লার্টের যেকোনো ছবি নিরাপদে ডাউনলোড করা"""
     headers = {
         "User-Agent": (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
             " (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
         ),
-        "Referer": "https://commons.wikimedia.org/",
+        "Accept": (
+            "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"
+        ),
     }
-    try:
-        r = requests.get(img_url, headers=headers, timeout=15)
-        if r.status_code == 200 and len(r.content) > 1000:
-            with open(target_path, "wb") as f:
-                f.write(r.content)
-            return True
-    except Exception:
-        pass
 
-    try:
-        proxy_url = make_safe_image_url(img_url)
-        r = requests.get(proxy_url, timeout=15)
-        if r.status_code == 200 and len(r.content) > 1000:
-            with open(target_path, "wb") as f:
-                f.write(r.content)
-            return True
-    except Exception:
-        pass
+    test_urls = [img_url, make_safe_image_url(img_url)]
+    for url in test_urls:
+        try:
+            r = requests.get(url, headers=headers, timeout=20)
+            if r.status_code == 200 and len(r.content) > 1000:
+                with open(target_path, "wb") as f:
+                    f.write(r.content)
+                print(
+                    f"✅ থাম্বনেইল ডাউনলোড সফল ({len(r.content)} bytes)",
+                    flush=True,
+                )
+                return True
+        except Exception:
+            pass
 
     fallback_url = "https://images.unsplash.com/photo-1509391365360-2e959784a276?w=1200&auto=format&fit=crop&q=80"
     try:
@@ -311,6 +305,20 @@ def download_safe_image(img_url, target_path):
 
 
 def find_first_image_url(post_info, body):
+    """পোস্টের আসল কভার ছবি নির্ভুলভাবে খুঁজে বের করা"""
+    try:
+        meta_str = post_info.get("json_metadata", "{}")
+        meta = json.loads(meta_str) if isinstance(meta_str, str) else meta_str
+        images = meta.get("image", [])
+        if images and len(images) > 0 and images[0].startswith("http"):
+            print(
+                f"🖼️ Metadata থেকে আসল কভার ফটো পাওয়া গেছে: {images[0]}",
+                flush=True,
+            )
+            return images[0]
+    except Exception:
+        pass
+
     md_match = re.search(
         r"!\[.*?\]\s*\(\s*([^\s\)\"\']+)\s*\)", body, re.DOTALL
     )
@@ -325,20 +333,18 @@ def find_first_image_url(post_info, body):
     if html_match:
         return html_match.group(1).strip()
 
-    try:
-        meta_str = post_info.get("json_metadata", "{}")
-        meta = json.loads(meta_str) if isinstance(meta_str, str) else meta_str
-        images = meta.get("image", [])
-        if images and len(images) > 0 and images[0].startswith("http"):
-            return images[0]
-    except Exception:
-        pass
+    raw_match = re.search(
+        r"(https?://[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?)",
+        body,
+        re.IGNORECASE,
+    )
+    if raw_match:
+        return raw_match.group(1).strip()
 
     return "https://images.unsplash.com/photo-1509391365360-2e959784a276?w=1200&auto=format&fit=crop&q=80"
 
 
 def handle_category_modal(page):
-    """ক্যাটাগরি মোডাল হ্যান্ডেল ও ড্রপডাউন নিশ্চিতভাবে বাছাই"""
     print("⏳ ক্যাটাগরি মোডাল আসার অপেক্ষা করা হচ্ছে...", flush=True)
 
     try:
@@ -347,7 +353,6 @@ def handle_category_modal(page):
         )
         time.sleep(2)
 
-        # ১. * CATEGORY ড্রপডাউনে ক্লিক
         page.evaluate(
             """() => {
             const modal = document.querySelector('.ant-modal, [role="dialog"]');
@@ -377,7 +382,6 @@ def handle_category_modal(page):
             page.keyboard.press("Enter")
         time.sleep(1.5)
 
-        # ২. SUB CATEGORY বাছাই
         page.evaluate(
             """() => {
             const modal = document.querySelector('.ant-modal, [role="dialog"]');
@@ -403,7 +407,6 @@ def handle_category_modal(page):
             page.keyboard.press("Enter")
         time.sleep(1.5)
 
-        # ৩. ফাইনাল Publish বাটনে ক্লিক
         print(
             "🎯 ক্যাটাগরি মোডালের নীল Publish বাটনে ক্লিক করা হচ্ছে...",
             flush=True,
@@ -464,7 +467,6 @@ def post_with_browser(title, body, thumbnail_url):
 
             clear_welcome_banner(page)
 
-            # সাইন-ইন নিশ্চিত করা
             perform_serey_login(page)
             clear_welcome_banner(page)
 
@@ -493,12 +495,14 @@ def post_with_browser(title, body, thumbnail_url):
 
             clear_welcome_banner(page)
 
-            # ২. থাম্বনেইল ছবি আপলোড
+            # ২. থাম্বনেইল ছবি আপলোড ও (Reset) আসা পর্যন্ত নিশ্চিত অপেক্ষা
             if download_success and os.path.exists(thumb_file_path):
-                print("🖼️ কভার থাম্বনেইল ছবি আপলোড করা হচ্ছে...", flush=True)
+                print("🖼️ কভার থাম্বনেইল ছবি আপলোড শুরু হচ্ছে...", flush=True)
                 thumb_uploaded = False
+
+                # মেথড ক: FileChooser দিয়ে আপলোড
                 try:
-                    with page.expect_file_chooser(timeout=4000) as fc_info:
+                    with page.expect_file_chooser(timeout=5000) as fc_info:
                         add_elem = (
                             page.locator("div:has-text('Thumbnail')")
                             .locator("..")
@@ -507,34 +511,60 @@ def post_with_browser(title, body, thumbnail_url):
                         )
                         if not add_elem.is_visible():
                             add_elem = page.locator("text='Add'").first
+                        add_elem.scroll_into_view_if_needed()
                         add_elem.click(force=True)
                     file_chooser = fc_info.value
                     file_chooser.set_files(thumb_file_path)
                     thumb_uploaded = True
-                    print("✅ থাম্বনেইল ফাইলে পাঠানো হয়েছে!", flush=True)
-                except Exception:
-                    pass
+                    print(
+                        "✅ FileChooser দিয়ে থাম্বনেইল ফাইল পাঠানো হয়েছে!",
+                        flush=True,
+                    )
+                except Exception as e:
+                    print(f"FileChooser নোটিশ: {e}", flush=True)
 
+                # মেথড খ: ইনপুটে সরাসরি ফাইল সেট করা
                 if not thumb_uploaded:
                     try:
                         thumb_inputs = page.locator(
                             "div:has-text('Thumbnail') input[type='file'],"
-                            " .ant-upload input[type='file']"
+                            " .ant-upload input[type='file'], input[type='file']"
                         )
                         if thumb_inputs.count() > 0:
-                            thumb_inputs.first.set_input_files(thumb_file_path)
+                            target_input = thumb_inputs.last
+                            target_input.set_input_files(thumb_file_path)
                             page.evaluate("""() => {
                                 document.querySelectorAll("input[type='file']").forEach(inp => {
                                     inp.dispatchEvent(new Event('change', { bubbles: true }));
                                 });
                             }""")
-                    except Exception:
-                        pass
-                time.sleep(8)
+                            print(
+                                "✅ ইনপুটের মাধ্যমে থাম্বনেইল পাঠানো হয়েছে!",
+                                flush=True,
+                            )
+                    except Exception as e:
+                        print(f"ইনপুট নোটিশ: {e}", flush=True)
+
+                # সেরি ক্লাউডে থাম্বনেইল সেভ হওয়ার জন্য অপেক্ষা
+                print(
+                    "⏳ থাম্বনেইল প্রসেসিং ও (Reset) দৃশ্যমান হওয়ার অপেক্ষা...",
+                    flush=True,
+                )
+                try:
+                    page.wait_for_selector(
+                        "text='(Reset)', div:has-text('(Reset)')", timeout=15000
+                    )
+                    print(
+                        "🎉 কভার থাম্বনেইল সফলভাবে ক্লাউডে সেভ হয়েছে ((Reset)"
+                        " দৃশ্যমান)!",
+                        flush=True,
+                    )
+                except Exception:
+                    time.sleep(8)
 
             clear_welcome_banner(page)
 
-            # ৩. এডিটরে বডি ও আসল ছবি বসানো (ছবি সহ রেন্ডারিং)
+            # ৩. এডিটরে বডি ও আসল ছবি বসানো
             print("✍️ ব্লগের আসল কন্টেন্ট ও ছবি বসানো হচ্ছে...", flush=True)
             editor = page.locator(
                 "div[contenteditable='true'], .ql-editor,"
@@ -544,7 +574,6 @@ def post_with_browser(title, body, thumbnail_url):
             editor.click(force=True)
             time.sleep(1)
 
-            # নেটিভ insertHTML ও innerHTML দিয়ে নিশ্চিত ছবি বসানো
             page.evaluate(
                 """([selector, html]) => {
                 const el = document.querySelector(selector) || document.querySelector("div[contenteditable='true']");
