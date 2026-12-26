@@ -1,6 +1,5 @@
 {
   "queue": [
-    "barashkukor-card-purchase-features",
     "a-memorable-moment-in-the",
     "splinterlands-is-a-strategy-based",
     "giam-root-this-is-a",
@@ -61,9 +60,11 @@
     "today-pack-opening-in-splinterlands",
     "splinterlands-weekly-fortune-draw-small",
     "buying-a-new-card-lord",
-    "the-dar-gottem-gearnut-card"
+    "the-dar-gottem-gearnut-card",
+    "barashkukor-card-purchase-features"
   ],
   "timestamps": [
-    1798281700.7302513
+    1798281700.7302513,
+    1798282188.748347
   ]
 }
