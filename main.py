@@ -7,7 +7,7 @@ import urllib.parse
 from playwright.sync_api import sync_playwright
 import requests
 
-# কনফিগারেশন (টেস্ট শেষে aktaruzam123 ও ebrahim123 দিয়ে পরিবর্তন করতে পারবেন)
+# কনফিগারেশন (প্রয়োজনে aktaruzam123 ও ebrahim123 দিয়ে পরিবর্তন করতে পারেন)
 BLURT_USER = os.environ.get("BLURT_USERNAME", "aburihan1")
 SEREY_USER = os.environ.get("SEREY_USERNAME", "raihan123")
 SEREY_PASSWORD = os.environ.get("SEREY_POSTING_KEY")
@@ -159,7 +159,6 @@ def clear_welcome_banner(page):
 
 
 def perform_serey_login(page):
-    """১০০% নিশ্চিতভাবে সাইন-ইন সম্পন্ন করা"""
     if page.locator("text=/Sign up.*Log in/i").count() == 0:
         return True
 
@@ -215,32 +214,58 @@ def make_safe_image_url(url):
 
 
 def convert_markdown_to_serey_html(raw_body):
+    """ব্লার্টের মার্কডাউন এবং ছবিকে সরাসরি সুন্দর লাইভ এইচটিএমএল-এ রূপান্তর"""
+    # ১. div ও center ট্যাগ পরিষ্কার করা
+    text = re.sub(r"</?div[^>]*>", "", raw_body, flags=re.IGNORECASE)
+    text = re.sub(r"</?center[^>]*>", "", text, flags=re.IGNORECASE)
+
+    # ২. ![alt](url) ছবিকে আসল <img> ট্যাগে রূপান্তর
     def replace_img(match):
-        raw_url = match.group(1).strip()
-        safe_url = make_safe_image_url(raw_url)
+        img_url = match.group(1).strip()
+        safe_url = make_safe_image_url(img_url)
         return f'<p style="text-align: center;"><img src="{safe_url}" style="max-width: 100%; border-radius: 8px;" /></p>'
 
-    body = re.sub(
+    text = re.sub(
         r"!\[.*?\]\s*\(\s*(https?://[^\s\)]+)\s*\)",
         replace_img,
-        raw_body,
+        text,
         flags=re.DOTALL,
     )
 
-    paragraphs = body.split("\n\n")
+    # ৩. সরাসরি থাকা ইমেজ লিংকগুলোকে আসল ছবিতে রূপান্তর
+    def replace_standalone_img(match):
+        img_url = match.group(0).strip()
+        safe_url = make_safe_image_url(img_url)
+        return f'<p style="text-align: center;"><img src="{safe_url}" style="max-width: 100%; border-radius: 8px;" /></p>'
+
+    text = re.sub(
+        r"^(https?://[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?)$",
+        replace_standalone_img,
+        text,
+        flags=re.MULTILINE | re.IGNORECASE,
+    )
+
+    # ৪. বোল্ড ও ইতালিক টেক্সট ফরম্যাট
+    text = re.sub(r"\*\*\*(.+?)\*\*\*", r"<strong><em>\1</em></strong>", text)
+    text = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", text)
+    text = re.sub(r"\*(.+?)\*", r"<em>\1</em>", text)
+
+    # ৫. প্যারাগ্রাফ সুন্দরভাবে সাজানো
+    paragraphs = text.split("\n\n")
     html_parts = []
     for p in paragraphs:
         p_clean = p.strip()
         if not p_clean:
             continue
-        if "<img" in p_clean:
+        if (
+            p_clean.startswith("<h")
+            or p_clean.startswith("<p")
+            or "<img" in p_clean
+        ):
             html_parts.append(p_clean)
-        elif p_clean.startswith("## "):
-            html_parts.append(f"<h2>{p_clean[3:]}</h2>")
-        elif p_clean.startswith("# "):
-            html_parts.append(f"<h1>{p_clean[2:]}</h1>")
         else:
-            html_parts.append(f"<p>{p_clean.replace(chr(10), '<br/>')}</p>")
+            p_with_breaks = p_clean.replace("\n", "<br/>")
+            html_parts.append(f"<p>{p_with_breaks}</p>")
 
     return "".join(html_parts)
 
@@ -509,8 +534,8 @@ def post_with_browser(title, body, thumbnail_url):
 
             clear_welcome_banner(page)
 
-            # ৩. এডিটরে বডি ও ছবি বসানো (ফেল-সেফ অটো-ব্যাকআপ সহ)
-            print("✍️ ব্লগের আসল কন্টেন্ট বসানো হচ্ছে...", flush=True)
+            # ৩. এডিটরে বডি ও আসল ছবি বসানো (ছবি সহ রেন্ডারিং)
+            print("✍️ ব্লগের আসল কন্টেন্ট ও ছবি বসানো হচ্ছে...", flush=True)
             editor = page.locator(
                 "div[contenteditable='true'], .ql-editor,"
                 " [placeholder*='content' i]"
@@ -519,15 +544,16 @@ def post_with_browser(title, body, thumbnail_url):
             editor.click(force=True)
             time.sleep(1)
 
-            # কন্টেন্ট ইনপুট চেষ্টা (HTML ও Markdown)
+            # নেটিভ insertHTML ও innerHTML দিয়ে নিশ্চিত ছবি বসানো
             page.evaluate(
-                """([selector, content, html]) => {
+                """([selector, html]) => {
                 const el = document.querySelector(selector) || document.querySelector("div[contenteditable='true']");
                 if (el) {
                     el.focus();
+                    el.innerHTML = '';
                     try { document.execCommand('insertHTML', false, html); } catch(e){}
-                    if (!el.innerText || el.innerText.trim() === '') {
-                        el.innerText = content;
+                    if (!el.innerHTML || el.innerHTML.trim() === '') {
+                        el.innerHTML = html;
                     }
                     el.dispatchEvent(new Event('input', { bubbles: true }));
                     el.dispatchEvent(new Event('change', { bubbles: true }));
@@ -536,23 +562,12 @@ def post_with_browser(title, body, thumbnail_url):
                 [
                     "div[contenteditable='true'], .ql-editor,"
                     " [placeholder*='content' i]",
-                    body,
                     formatted_body,
                 ],
             )
-            time.sleep(2)
+            time.sleep(3)
 
-            # যদি কোনো কারণে কন্টেন্ট বক্স এখনও খালি থাকে, সরাসরি টেক্সট টাইপ করে পূরণ করা
-            if not editor.inner_text().strip():
-                print(
-                    "⚠️ কন্টেন্ট বক্স খালি পাওয়া গেছে, অটো-টাইপিং দিয়ে পূরণ"
-                    " করা হচ্ছে...",
-                    flush=True,
-                )
-                editor.fill(body, force=True)
-                time.sleep(1)
-
-            print("✅ ব্লগের কন্টেন্ট সফলভাবে বসানো হয়েছে!", flush=True)
+            print("✅ ব্লগের কন্টেন্ট ও ছবি সফলভাবে লোড হয়েছে!", flush=True)
             clear_welcome_banner(page)
 
             # ৪. প্রথম Publish বাটনে ক্লিক
@@ -565,7 +580,7 @@ def post_with_browser(title, body, thumbnail_url):
                 if (pubBtn) pubBtn.click();
             }"""
             )
-            time.sleep(3)
+            time.sleep(4)
 
             # ৫. ক্যাটাগরি মোডাল হ্যান্ডেল ও ফাইনাল Publish
             handle_category_modal(page)
