@@ -1,4 +1,47 @@
-- name: Install dependencies & Playwright Browser
+name: Blurt to Serey Auto Post
+
+on:
+  schedule:
+    # বাংলাদেশ সময় সকাল ১০:০০ এবং রাত ১০:০০ টায় (UTC 04:00 & 16:00)
+    - cron: '0 4,16 * * *'
+  workflow_dispatch:
+
+jobs:
+  run-bot:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v3
+
+      - name: Setup Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.10'
+
+      - name: Install dependencies & Playwright Browser
         run: |
           pip install requests beem pillow playwright
           playwright install chromium
+
+      - name: Run Auto Poster
+        env:
+          SEREY_POSTING_KEY: ${{ secrets.SEREY_POSTING_KEY }}
+          BLURT_USERNAME: ${{ secrets.BLURT_USERNAME }}
+          SEREY_USERNAME: ${{ secrets.SEREY_USERNAME }}
+        run: python -u main.py
+
+      - name: Upload Browser Screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: serey-post-result
+          path: serey_post_result.png
+          if-no-files-found: ignore
+
+      - name: Save Queue and Log State
+        run: |
+          git config --global user.name "AutoBot"
+          git config --global user.email "bot@github.com"
+          git add automation_data.json || true
+          git commit -m "Update post queue and history" || true
+          git push || true
