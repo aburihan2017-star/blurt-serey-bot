@@ -8,9 +8,9 @@ import urllib.parse
 from playwright.sync_api import sync_playwright
 import requests
 
-# কনফিগারেশন (প্রয়োজনে aktaruzam123 ও ebrahim123 দিয়ে পরিবর্তন করতে পারেন)
-BLURT_USER = os.environ.get("BLURT_USERNAME", "aburihan1")
-SEREY_USER = os.environ.get("SEREY_USERNAME", "raihan123")
+# কনফিগারেশন (সিক্রেট ফাঁকা থাকলেও আসল নাম কখনোই মিস হবে না)
+BLURT_USER = (os.environ.get("BLURT_USERNAME") or "").strip() or "aburihan1"
+SEREY_USER = (os.environ.get("SEREY_USERNAME") or "").strip() or "raihan123"
 SEREY_PASSWORD = os.environ.get("SEREY_POSTING_KEY")
 
 BLURT_NODES = [
@@ -64,13 +64,13 @@ def save_data(data):
 
 
 def fetch_blurt_posts(posted_set):
-    """blurt.blog-এর অফিশিয়াল bridge এপিআই দিয়ে সমস্ত পোস্ট নিখুঁতভাবে সংগ্রহ"""
+    """blurt.blog-এর অফিশিয়াল ব্রিজ এপিআই দিয়ে সমস্ত পোস্ট নিখুঁতভাবে সংগ্রহ"""
     print(
         f"📡 ব্লার্ট থেকে @{BLURT_USER}-এর পোস্ট খোঁজা হচ্ছে...", flush=True
     )
     new_permlinks = []
 
-    # ১. অফিশিয়াল bridge.get_account_posts (যা blurt.blog ওয়েবসাইট নিজে ব্যবহার করে)
+    # মেথড ১: অফিশিয়াল bridge.get_account_posts
     try:
         bridge_posts = blurt_call(
             "bridge.get_account_posts",
@@ -88,7 +88,7 @@ def fetch_blurt_posts(posted_set):
     except Exception as e:
         print(f"Bridge পোস্ট ফেচ নোটিশ: {e}", flush=True)
 
-    # ২. ব্যাকআপ: condenser_api.get_discussions_by_author_before_date
+    # মেথড ২: condenser_api.get_discussions_by_author_before_date
     if not new_permlinks:
         try:
             author_posts = blurt_call(
@@ -107,7 +107,7 @@ def fetch_blurt_posts(posted_set):
         except Exception as e:
             print(f"Author পোস্ট ফেচ নোটিশ: {e}", flush=True)
 
-    # ৩. ব্যাকআপ: condenser_api.get_discussions_by_blog
+    # মেথড ৩: condenser_api.get_discussions_by_blog
     if not new_permlinks:
         try:
             blog_posts = blurt_call(
@@ -572,6 +572,7 @@ def post_with_browser(title, body, thumbnail_url):
                     "🖼️ কভার থাম্বনেইল ছবি আপলোড করা হচ্ছে...", flush=True
                 )
                 try:
+                    # ফাইল ইনপুট উপাদান সরাসরি টার্গেট করে আপলোড
                     page.set_input_files(
                         "div:has-text('Thumbnail') input[type='file'],"
                         " .ant-upload input[type='file'], input[type='file']",
