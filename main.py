@@ -1,3 +1,4 @@
+
 import base64
 from datetime import datetime
 import json
@@ -8,7 +9,7 @@ import urllib.parse
 from playwright.sync_api import sync_playwright
 import requests
 
-# কনফিগারেশন (সিক্রেট ফাঁকা থাকলেও আসল নাম কখনোই মিস হবে না)
+# কনফিগারেশন
 BLURT_USER = (os.environ.get("BLURT_USERNAME") or "").strip() or "aburihan1"
 SEREY_USER = (os.environ.get("SEREY_USERNAME") or "").strip() or "raihan123"
 SEREY_PASSWORD = os.environ.get("SEREY_POSTING_KEY")
@@ -64,13 +65,11 @@ def save_data(data):
 
 
 def fetch_blurt_posts(posted_set):
-    """blurt.blog-এর অফিশিয়াল ব্রিজ এপিআই দিয়ে সমস্ত পোস্ট নিখুঁতভাবে সংগ্রহ"""
     print(
         f"📡 ব্লার্ট থেকে @{BLURT_USER}-এর পোস্ট খোঁজা হচ্ছে...", flush=True
     )
     new_permlinks = []
 
-    # মেথড ১: অফিশিয়াল bridge.get_account_posts
     try:
         bridge_posts = blurt_call(
             "bridge.get_account_posts",
@@ -88,7 +87,6 @@ def fetch_blurt_posts(posted_set):
     except Exception as e:
         print(f"Bridge পোস্ট ফেচ নোটিশ: {e}", flush=True)
 
-    # মেথড ২: condenser_api.get_discussions_by_author_before_date
     if not new_permlinks:
         try:
             author_posts = blurt_call(
@@ -107,7 +105,6 @@ def fetch_blurt_posts(posted_set):
         except Exception as e:
             print(f"Author পোস্ট ফেচ নোটিশ: {e}", flush=True)
 
-    # মেথড ৩: condenser_api.get_discussions_by_blog
     if not new_permlinks:
         try:
             blog_posts = blurt_call(
@@ -566,38 +563,56 @@ def post_with_browser(title, body, thumbnail_url):
 
             clear_welcome_banner(page)
 
-            # ২. থাম্বনেইল ছবি আপলোড
+            # ২. থাম্বনেইল ছবি সরাসরি Add বাটনের FileChooser দিয়ে নিশ্চিত আপলোড
             if thumb_file_path and os.path.exists(thumb_file_path):
                 print(
-                    "🖼️ কভার থাম্বনেইল ছবি আপলোড করা হচ্ছে...", flush=True
-                )
-                try:
-                    # ফাইল ইনপুট উপাদান সরাসরি টার্গেট করে আপলোড
-                    page.set_input_files(
-                        "div:has-text('Thumbnail') input[type='file'],"
-                        " .ant-upload input[type='file'], input[type='file']",
-                        thumb_file_path,
-                    )
-                    print(
-                        "✅ থাম্বনেইল ফাইলে সফলভাবে সেট করা হয়েছে!", flush=True
-                    )
-                except Exception:
-                    try:
-                        add_card = page.locator("text='Add'").first
-                        if add_card.is_visible():
-                            with page.expect_file_chooser(
-                                timeout=4000
-                            ) as fc_info:
-                                add_card.click(force=True)
-                            fc_info.value.set_files(thumb_file_path)
-                    except Exception as e:
-                        print(f"FileChooser নোটিশ: {e}", flush=True)
-
-                print(
-                    "⏳ থাম্বনেইল ক্লাউডে সেভ ও (Reset) দৃশ্যমান হওয়ার অপেক্ষা...",
+                    "🖼️ কভার থাম্বনেইল ছবি সরাসরি 'Add' কার্ডে আপলোড করা"
+                    " হচ্ছে...",
                     flush=True,
                 )
-                for s in range(15):
+                try:
+                    with page.expect_file_chooser(timeout=8000) as fc_info:
+                        add_elem = (
+                            page.locator("div:has-text('Thumbnail')")
+                            .locator("..")
+                            .locator(".ant-upload, text='Add'")
+                            .first
+                        )
+                        if not add_elem.is_visible():
+                            add_elem = page.locator("text='Add'").first
+                        add_elem.scroll_into_view_if_needed()
+                        add_elem.click(force=True)
+                    file_chooser = fc_info.value
+                    file_chooser.set_files(thumb_file_path)
+                    print(
+                        "✅ FileChooser দিয়ে থাম্বনেইল ফাইল নির্বাচন সফল"
+                        " হয়েছে!",
+                        flush=True,
+                    )
+                except Exception as e:
+                    print(f"FileChooser ১ নোটিশ: {e}", flush=True)
+                    try:
+                        with page.expect_file_chooser(timeout=5000) as fc_info2:
+                            page.evaluate("""() => {
+                                const add = Array.from(document.querySelectorAll('*')).find(el => el.innerText && el.innerText.trim() === 'Add');
+                                if (add) add.click();
+                            }""")
+                        fc_info2.value.set_files(thumb_file_path)
+                        print(
+                            "✅ JS ক্লিকে FileChooser দিয়ে ফাইল সফলভাবে পাঠানো"
+                            " হয়েছে!",
+                            flush=True,
+                        )
+                    except Exception as e2:
+                        print(f"FileChooser ২ নোটিশ: {e2}", flush=True)
+
+                # সেরি ক্লাউডে থাম্বনেইল প্রসেস হয়ে (Reset) আসা পর্যন্ত নিশ্চিত অপেক্ষা
+                print(
+                    "⏳ সেরি ক্লাউডে থাম্বনেইল আপলোড ও (Reset) দৃশ্যমান হওয়ার"
+                    " অপেক্ষা...",
+                    flush=True,
+                )
+                for s in range(18):
                     time.sleep(1)
                     if (
                         page.locator("text='(Reset)'").count() > 0
