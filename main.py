@@ -1,4 +1,3 @@
-
 import base64
 from datetime import datetime
 import json
@@ -66,10 +65,12 @@ def save_data(data):
 
 def fetch_blurt_posts(posted_set):
     print(
-        f"📡 ব্লার্ট থেকে @{BLURT_USER}-এর পোস্ট খোঁজা হচ্ছে...", flush=True
+        f"📡 ব্লার্ট থেকে @{BLURT_USER}-এর পোস্ট সংগ্রহ করা হচ্ছে...",
+        flush=True,
     )
     new_permlinks = []
 
+    # অফিশিয়াল bridge.get_account_posts
     try:
         bridge_posts = blurt_call(
             "bridge.get_account_posts",
@@ -104,24 +105,6 @@ def fetch_blurt_posts(posted_set):
                         new_permlinks.append(plink)
         except Exception as e:
             print(f"Author পোস্ট ফেচ নোটিশ: {e}", flush=True)
-
-    if not new_permlinks:
-        try:
-            blog_posts = blurt_call(
-                "condenser_api.get_discussions_by_blog",
-                [{"tag": BLURT_USER, "limit": 50}],
-            )
-            if blog_posts:
-                for p in reversed(blog_posts):
-                    plink = p.get("permlink")
-                    if (
-                        plink
-                        and plink not in posted_set
-                        and plink not in new_permlinks
-                    ):
-                        new_permlinks.append(plink)
-        except Exception as e:
-            print(f"Blog পোস্ট ফেচ নোটিশ: {e}", flush=True)
 
     print(
         f"✅ ব্লার্ট থেকে মোট {len(new_permlinks)}টি আনপোস্টেড পোস্ট পাওয়া গেছে!",
@@ -297,6 +280,7 @@ def convert_and_save_standard_jpeg(content_bytes):
 
 
 def download_safe_image(img_url):
+    """AI Studio এবং যেকোনো অনলাইন ছবি নিশ্চিতভাবে ডাউনলোড করা"""
     if not img_url:
         return None
 
@@ -563,7 +547,7 @@ def post_with_browser(title, body, thumbnail_url):
 
             clear_welcome_banner(page)
 
-            # ২. থাম্বনেইল ছবি সরাসরি Add বাটনের FileChooser দিয়ে নিশ্চিত আপলোড
+            # ২. থাম্বনেইল ছবি সরাসরি Add কার্ডে FileChooser দিয়ে আপলোড
             if thumb_file_path and os.path.exists(thumb_file_path):
                 print(
                     "🖼️ কভার থাম্বনেইল ছবি সরাসরি 'Add' কার্ডে আপলোড করা"
@@ -572,20 +556,17 @@ def post_with_browser(title, body, thumbnail_url):
                 )
                 try:
                     with page.expect_file_chooser(timeout=8000) as fc_info:
-                        add_elem = (
-                            page.locator("div:has-text('Thumbnail')")
-                            .locator("..")
-                            .locator(".ant-upload, text='Add'")
-                            .first
-                        )
-                        if not add_elem.is_visible():
-                            add_elem = page.locator("text='Add'").first
-                        add_elem.scroll_into_view_if_needed()
-                        add_elem.click(force=True)
+                        # স্ক্রিনশটের Thumbnail বক্সের 'Add' কার্ডে সরাসরি ক্লিক
+                        add_card = page.locator(
+                            "div:has-text('Thumbnail') .ant-upload,"
+                            " .ant-upload-select-picture-card, text='Add'"
+                        ).first
+                        add_card.scroll_into_view_if_needed()
+                        add_card.click(force=True)
                     file_chooser = fc_info.value
                     file_chooser.set_files(thumb_file_path)
                     print(
-                        "✅ FileChooser দিয়ে থাম্বনেইল ফাইল নির্বাচন সফল"
+                        "✅ FileChooser দিয়ে থাম্বনেইল ফাইল সফলভাবে দেওয়া"
                         " হয়েছে!",
                         flush=True,
                     )
@@ -599,16 +580,15 @@ def post_with_browser(title, body, thumbnail_url):
                             }""")
                         fc_info2.value.set_files(thumb_file_path)
                         print(
-                            "✅ JS ক্লিকে FileChooser দিয়ে ফাইল সফলভাবে পাঠানো"
-                            " হয়েছে!",
+                            "✅ JS ক্লিকে FileChooser দিয়ে ফাইল পাঠানো হয়েছে!",
                             flush=True,
                         )
                     except Exception as e2:
                         print(f"FileChooser ২ নোটিশ: {e2}", flush=True)
 
-                # সেরি ক্লাউডে থাম্বনেইল প্রসেস হয়ে (Reset) আসা পর্যন্ত নিশ্চিত অপেক্ষা
+                # সেরি ক্লাউডে থাম্বনেইল সেভ হয়ে (Reset) আসা পর্যন্ত অপেক্ষা
                 print(
-                    "⏳ সেরি ক্লাউডে থাম্বনেইল আপলোড ও (Reset) দৃশ্যমান হওয়ার"
+                    "⏳ সেরি ক্লাউডে থাম্বনেইল সেভ ও (Reset) দৃশ্যমান হওয়ার"
                     " অপেক্ষা...",
                     flush=True,
                 )
@@ -616,10 +596,8 @@ def post_with_browser(title, body, thumbnail_url):
                     time.sleep(1)
                     if (
                         page.locator("text='(Reset)'").count() > 0
-                        or page.locator(
-                            ".ant-upload-list-item, div:has-text('(Reset)')"
-                        ).count()
-                        > 0
+                        or page.locator("text='Reset'").count() > 0
+                        or page.locator(".ant-upload-list-item").count() > 0
                     ):
                         print(
                             f"🎉 কভার থাম্বনেইল সফলভাবে সেভ হয়েছে ({s+1}s)!"
