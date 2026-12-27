@@ -7,6 +7,10 @@ import time
 import urllib.parse
 from playwright.sync_api import sync_playwright
 import requests
+import urllib3
+
+# SSL সতর্কবার্তা বন্ধ রাখা
+urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 # কনফিগারেশন
 BLURT_USER = (os.environ.get("BLURT_USERNAME") or "").strip() or "aburihan1"
@@ -134,6 +138,178 @@ def is_post_live_on_serey(title):
     return False
 
 
+def make_safe_image_url(url):
+    if "wikimedia.org" in url or "picsum.photos" in url:
+        return f"https://wsrv.nl/?url={urllib.parse.quote(url)}"
+    return url
+
+
+def extract_all_images(post_info, body):
+    """ব্লার্ট পোস্ট থেকে ক্রমানুসারে সব ছবির লিঙ্ক খুঁজে বের করা"""
+    found_urls = []
+
+    # ১. json_metadata থেকে ইমেজ তালিকা
+    try:
+        meta_str = post_info.get("json_metadata", "{}")
+        meta = json.loads(meta_str) if isinstance(meta_str, str) else meta_str
+        if isinstance(meta, dict):
+            images = meta.get("image", [])
+            if isinstance(images, list):
+                for img in images:
+                    if img and isinstance(img, str) and img.strip().startswith("http"):
+                        found_urls.append(img.strip())
+    except Exception:
+        pass
+
+    # ২. Markdown ফরম্যাটের ছবি ![alt](url)
+    md_imgs = re.findall(r"!\[.*?\]\s*\(\s*([^\s\)\"\']+)\s*\)", body)
+    for u in md_imgs:
+        u = u.strip()
+        if u.startswith("http") and u not in found_urls:
+            found_urls.append(u)
+
+    # ৩. HTML ফরম্যাটের ছবি <img src="...">
+    html_imgs = re.findall(r'<img[^>]+src=["\'](https?://[^"\']+)["\']', body, re.IGNORECASE)
+    for u in html_imgs:
+        u = u.strip()
+        if u not in found_urls:
+            found_urls.append(u)
+
+    # ৪. সরাসরি এক্সটেনশনযুক্ত লিঙ্ক (.png, .jpg ইত্যাদি)
+    raw_urls = re.findall(
+        r"(https?://[^\s<>\"\']+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s<>\"\']*)?)",
+        body,
+        re.IGNORECASE,
+    )
+    for u in raw_urls:
+        u = u.strip()
+        if u not in found_urls:
+            found_urls.append(u)
+
+    # ৫. Ecency / Blurt / Steemit সিডিএন প্রক্সি লিঙ্ক
+    cdn_urls = re.findall(
+        r"(https?://(?:rpc\.blurt\.blog|images\.blurt\.blog|img\.blurt\.world|images\.ecency\.com|cdn\.steemitimages\.com)/[^\s<>\"\']+)",
+        body,
+        re.IGNORECASE,
+    )
+    for u in cdn_urls:
+        u = u.strip()
+        if u not in found_urls:
+            found_urls.append(u)
+
+    return found_urls
+
+
+def download_blurt_thumbnail(image_urls):
+    """ব্রাউজার চালুর পূর্বেই ব্লার্টের ছবি নিশ্চিতভাবে লোকাল ডিস্কে সেভ করা"""
+    target_file = os.path.abspath("blurt_thumbnail.jpg")
+
+    if os.path.exists(target_file):
+        try:
+            os.remove(target_file)
+        except Exception:
+            pass
+
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+            " (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+        ),
+        "Accept": "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+    }
+
+    for idx, img_url in enumerate(image_urls):
+        print(f"📥 ব্লার্টের ছবি ({idx+1}/{len(image_urls)}) ডাউনলোড করা হচ্ছে: {img_url[:70]}...", flush=True)
+        test_urls = [img_url, make_safe_image_url(img_url)]
+        for url in test_urls:
+            try:
+                r = requests.get(url, headers=headers, timeout=20, verify=False)
+                if r.status_code == 200 and len(r.content) > 1000:
+                    try:
+                        from io import BytesIO
+                        from PIL import Image
+
+                        img = Image.open(BytesIO(r.content))
+                        rgb_img = img.convert("RGB")
+                        rgb_img.thumbnail((1200, 800))
+                        rgb_img.save(target_file, "JPEG", quality=90)
+                    except Exception:
+                        with open(target_file, "wb") as f:
+                            f.write(r.content)
+
+                    if os.path.exists(target_file) and os.path.getsize(target_file) > 1000:
+                        size_kb = os.path.getsize(target_file) // 1024
+                        print(f"✅ ব্লার্টের থাম্বনেইল সফলভাবে ডিস্কে সেভ হয়েছে! (ফাইল: blurt_thumbnail.jpg, সাইজ: {size_kb} KB)", flush=True)
+                        return target_file
+            except Exception as e:
+                print(f"ডাউনলোড চেষ্টা নোটিশ: {e}", flush=True)
+
+    # ফলব্যাক ছবি (যদি পোস্টে কোনো ছবি না থাকে)
+    fallback_url = "https://images.unsplash.com/photo-1509391365360-2e959784a276?w=1200&auto=format&fit=crop&q=80"
+    try:
+        print("⚠️ ব্লার্টের কোনো ছবি ডাউনলোড করা যায়নি, ফলব্যাক ছবি ডাউনলোড করা হচ্ছে...", flush=True)
+        r = requests.get(fallback_url, timeout=15)
+        if r.status_code == 200 and len(r.content) > 1000:
+            with open(target_file, "wb") as f:
+                f.write(r.content)
+            return target_file
+    except Exception:
+        pass
+
+    return None
+
+
+def convert_markdown_to_serey_html(raw_body):
+    text = re.sub(r"</?div[^>]*>", "", raw_body, flags=re.IGNORECASE)
+    text = re.sub(r"</?center[^>]*>", "", text, flags=re.IGNORECASE)
+
+    def replace_img(match):
+        img_url = match.group(1).strip()
+        safe_url = make_safe_image_url(img_url)
+        return f'<p style="text-align: center;"><img src="{safe_url}" style="max-width: 100%; border-radius: 8px;" /></p>'
+
+    text = re.sub(
+        r"!\[.*?\]\s*\(\s*(https?://[^\s\)]+)\s*\)",
+        replace_img,
+        text,
+        flags=re.DOTALL,
+    )
+
+    def replace_standalone_img(match):
+        img_url = match.group(0).strip()
+        safe_url = make_safe_image_url(img_url)
+        return f'<p style="text-align: center;"><img src="{safe_url}" style="max-width: 100%; border-radius: 8px;" /></p>'
+
+    text = re.sub(
+        r"^(https?://[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?)$",
+        replace_standalone_img,
+        text,
+        flags=re.MULTILINE | re.IGNORECASE,
+    )
+
+    text = re.sub(r"\*\*\*(.+?)\*\*\*", r"<strong><em>\1</em></strong>", text)
+    text = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", text)
+    text = re.sub(r"\*(.+?)\*", r"<em>\1</em>", text)
+
+    paragraphs = text.split("\n\n")
+    html_parts = []
+    for p in paragraphs:
+        p_clean = p.strip()
+        if not p_clean:
+            continue
+        if (
+            p_clean.startswith("<h")
+            or p_clean.startswith("<p")
+            or "<img" in p_clean
+        ):
+            html_parts.append(p_clean)
+        else:
+            p_with_breaks = p_clean.replace("\n", "<br/>")
+            html_parts.append(f"<p>{p_with_breaks}</p>")
+
+    return "".join(html_parts)
+
+
 def clear_welcome_banner(page):
     try:
         page.evaluate(
@@ -185,8 +361,7 @@ def perform_serey_login(page):
 
             blue_login = page.locator(
                 ".ant-modal button:has-text('Log in'):not(:has-text('phrase')),"
-                " [role='dialog']"
-                " button:has-text('Log in'):not(:has-text('phrase')),"
+                " [role='dialog'] button:has-text('Log in'):not(:has-text('phrase')),"
                 " button.ant-btn-primary"
             ).first
             if blue_login.is_visible():
@@ -203,296 +378,110 @@ def perform_serey_login(page):
     return False
 
 
-def make_safe_image_url(url):
-    if "wikimedia.org" in url or "picsum.photos" in url:
-        return f"https://wsrv.nl/?url={urllib.parse.quote(url)}"
-    return url
-
-
-def convert_markdown_to_serey_html(raw_body):
-    text = re.sub(r"</?div[^>]*>", "", raw_body, flags=re.IGNORECASE)
-    text = re.sub(r"</?center[^>]*>", "", text, flags=re.IGNORECASE)
-
-    def replace_img(match):
-        img_url = match.group(1).strip()
-        safe_url = make_safe_image_url(img_url)
-        return (
-            '<p style="text-align: center;"><img src="'
-            + safe_url
-            + '" style="max-width: 100%; border-radius: 8px;" /></p>'
-        )
-
-    text = re.sub(
-        r"!\[.*?\]\s*\(\s*(https?://[^\s\)]+)\s*\)",
-        replace_img,
-        text,
-        flags=re.DOTALL,
-    )
-
-    def replace_standalone_img(match):
-        img_url = match.group(0).strip()
-        safe_url = make_safe_image_url(img_url)
-        return (
-            '<p style="text-align: center;"><img src="'
-            + safe_url
-            + '" style="max-width: 100%; border-radius: 8px;" /></p>'
-        )
-
-    text = re.sub(
-        r"^(https?://[^\s]+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?)$",
-        replace_standalone_img,
-        text,
-        flags=re.MULTILINE | re.IGNORECASE,
-    )
-
-    text = re.sub(r"\*\*\*(.+?)\*\*\*", r"<strong><em>\1</em></strong>", text)
-    text = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", text)
-    text = re.sub(r"\*(.+?)\*", r"<em>\1</em>", text)
-
-    paragraphs = text.split("\n\n")
-    html_parts = []
-    for p in paragraphs:
-        p_clean = p.strip()
-        if not p_clean:
-            continue
-        if (
-            p_clean.startswith("<h")
-            or p_clean.startswith("<p")
-            or "<img" in p_clean
-        ):
-            html_parts.append(p_clean)
-        else:
-            p_with_breaks = p_clean.replace("\n", "<br/>")
-            html_parts.append(f"<p>{p_with_breaks}</p>")
-
-    return "".join(html_parts)
-
-
-def convert_and_save_standard_jpeg(content_bytes):
-    target_path = os.path.abspath("temp_final_thumbnail.jpg")
-    try:
-        from io import BytesIO
-        from PIL import Image
-
-        img = Image.open(BytesIO(content_bytes))
-        rgb_img = img.convert("RGB")
-        rgb_img.thumbnail((1200, 800))
-        rgb_img.save(target_path, "JPEG", quality=90)
-        print("✅ থাম্বনেইল স্ট্যান্ডার্ড JPEG ফরম্যাটে প্রস্তুত!", flush=True)
-        return target_path
-    except Exception:
-        with open(target_path, "wb") as f:
-            f.write(content_bytes)
-        return target_path
-
-
-def download_safe_image(img_url):
-    """অনলাইন ছবি ডাউনলোড ও স্ট্যান্ডার্ড JPEG ফরম্যাটে সংরক্ষণ"""
-    if not img_url:
-        return None
-
-    if str(img_url).startswith("data:image"):
-        try:
-            _, b64_data = img_url.split(",", 1)
-            img_bytes = base64.b64decode(b64_data)
-            return convert_and_save_standard_jpeg(img_bytes)
-        except Exception as e:
-            print(f"Base64 ডিকোড নোটিশ: {e}", flush=True)
-
-    headers = {
-        "User-Agent": (
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
-            " (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
-        ),
-        "Accept": (
-            "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"
-        ),
-    }
-
-    test_urls = [img_url, make_safe_image_url(img_url)]
-    for url in test_urls:
-        try:
-            r = requests.get(url, headers=headers, timeout=20)
-            if r.status_code == 200 and len(r.content) > 1000:
-                print(
-                    f"✅ কভার ছবি ডাউনলোড সফল ({len(r.content)} bytes)",
-                    flush=True,
-                )
-                return convert_and_save_standard_jpeg(r.content)
-        except Exception:
-            try:
-                r = requests.get(url, headers=headers, timeout=20, verify=False)
-                if r.status_code == 200 and len(r.content) > 1000:
-                    return convert_and_save_standard_jpeg(r.content)
-            except Exception:
-                pass
-
-    fallback_url = "https://images.unsplash.com/photo-1509391365360-2e959784a276?w=1200&auto=format&fit=crop&q=80"
-    try:
-        r = requests.get(fallback_url, timeout=15)
-        if r.status_code == 200:
-            return convert_and_save_standard_jpeg(r.content)
-    except Exception:
-        pass
-
-    return None
-
-
-def find_first_image_url(post_info, body):
-    # ১. json_metadata থেকে ইমেজ খোঁজা
-    try:
-        meta_str = post_info.get("json_metadata", "{}")
-        meta = json.loads(meta_str) if isinstance(meta_str, str) else meta_str
-        images = meta.get("image", [])
-        if images and len(images) > 0:
-            first_img = str(images[0]).strip()
-            if first_img.startswith("http") or first_img.startswith("data:image"):
-                return first_img
-    except Exception:
-        pass
-
-    # ২. বেস৬৪ ইমেজ
-    b64_match = re.search(r"(data:image\/[a-zA-Z]+;base64,[A-Za-z0-9+/=]+)", body)
-    if b64_match:
-        return b64_match.group(1).strip()
-
-    # ৩. Markdown ইমেজ ![alt](url)
-    md_matches = re.findall(r"!\[.*?\]\s*\(\s*([^\s\)\"\']+)\s*\)", body)
-    for url in md_matches:
-        u = url.strip()
-        if u.startswith("http") or u.startswith("data:image"):
-            return u
-
-    # ৪. HTML <img> ট্যাগ
-    html_matches = re.findall(
-        r'<img[^>]+src=["\']([^"\']+)["\']', body, re.IGNORECASE
-    )
-    for url in html_matches:
-        u = url.strip()
-        if u.startswith("http") or u.startswith("data:image"):
-            return u
-
-    # ৫. সরাসরি ইমেজ লিঙ্ক
-    raw_matches = re.findall(
-        r"(https?://[^\s<>\"\']+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s<>\"\']*)?)",
-        body,
-        re.IGNORECASE,
-    )
-    if raw_matches:
-        return raw_matches[0].strip()
-
-    # ৬. Blurt / Steemit সিডিএন প্রক্সি লিঙ্ক
-    special_matches = re.findall(
-        r"(https?://(?:rpc\.blurt\.blog|images\.blurt\.blog|img\.blurt\.world|cdn\.steemitimages\.com)/[^\s<>\"\']+)",
-        body,
-        re.IGNORECASE,
-    )
-    if special_matches:
-        return special_matches[0].strip()
-
-    return "https://images.unsplash.com/photo-1509391365360-2e959784a276?w=1200&auto=format&fit=crop&q=80"
-
-
 def upload_thumbnail_to_serey(page, thumb_file_path):
-    """সেরির পেজে থাম্বনেইল নিশ্চিতভাবে আপলোড ও ভেরিফাই করার ফাংশন"""
+    """সেরির পেইজে ডাউনলোড করা ফাইলটি থাম্বনেইল ফিল্ডে সঠিকভাবে আপলোড করা"""
     if not thumb_file_path or not os.path.exists(thumb_file_path):
-        print("⚠️ থাম্বনেইল ফাইল পাওয়া যায়নি!", flush=True)
+        print("⚠️ কোনো থাম্বনেইল ফাইল খুঁজে পাওয়া যায়নি!", flush=True)
         return False
 
-    print(
-        f"🖼️ কভার থাম্বনেইল আপলোড করা হচ্ছে: {os.path.basename(thumb_file_path)}...",
-        flush=True,
-    )
+    print("🖼️ ডাউনলোড করা থাম্বনেইল সেরির Thumbnail বক্সে বসানো হচ্ছে...", flush=True)
 
-    try:
-        page.wait_for_selector(
-            ".ant-upload, input[type='file'], div:has-text('Thumbnail')",
-            state="attached",
-            timeout=10000,
-        )
-    except Exception:
-        pass
+    # Quill এডিটরের ফাইল ইনপুট বাদ দিয়ে শুধুমাত্র Thumbnail ইনপুট চিহ্নিত করা
+    input_ready = page.evaluate("""() => {
+        // ১. Ant Design picture-card ভেতরে থাকা ইনপুট
+        const picInput = document.querySelector('.ant-upload-select-picture-card input[type="file"]') ||
+                         document.querySelector('.ant-upload input[type="file"]');
+        if (picInput) {
+            picInput.id = 'target_serey_thumbnail_input';
+            return true;
+        }
 
-    upload_done = False
+        // ২. 'Thumbnail' লেবেলের আশপাশের ইনপুট
+        const allEls = Array.from(document.querySelectorAll('*'));
+        const thumbLabel = allEls.find(el => el.innerText && el.innerText.trim() === 'Thumbnail' && el.children.length === 0);
+        if (thumbLabel) {
+            let parent = thumbLabel.parentElement;
+            for (let i = 0; i < 6 && parent; i++) {
+                const inp = parent.querySelector('input[type="file"]');
+                if (inp && !inp.classList.contains('ql-image')) {
+                    inp.id = 'target_serey_thumbnail_input';
+                    return true;
+                }
+                parent = parent.parentElement;
+            }
+        }
 
-    # পদ্ধতি ১: Playwright-এর সরাসরি set_input_files ব্যবহার (সবচেয়ে নির্ভরযোগ্য)
-    try:
-        file_inputs = page.locator(
-            ".ant-upload input[type='file'],"
-            " div:has-text('Thumbnail') input[type='file'],"
-            " .ant-upload-select-picture-card input[type='file'],"
-            " input[type='file']"
-        )
-        if file_inputs.count() > 0:
-            file_inputs.first.set_input_files(thumb_file_path)
-            print(
-                "✅ input[type='file'] এ সরাসরি থাম্বনেইল ফাইল সেট করা হয়েছে!",
-                flush=True,
-            )
-            upload_done = True
-    except Exception as e:
-        print(f"সরাসরি ইনপুট নোটিশ: {e}", flush=True)
+        // ৩. Quill ছাড়া যেকোনো ইনপুট
+        const nonQuill = Array.from(document.querySelectorAll('input[type="file"]')).find(i => 
+            !i.classList.contains('ql-image') && !i.closest('.ql-toolbar') && !i.closest('.ql-editor')
+        );
+        if (nonQuill) {
+            nonQuill.id = 'target_serey_thumbnail_input';
+            return true;
+        }
+        return false;
+    }""")
 
-    # পদ্ধতি ২: ফাইল চুজারের মাধ্যমে আপলোড
-    if not upload_done:
+    uploaded = False
+
+    # ১. সরাসরি ইনপুটে ফাইল সেট করা
+    if input_ready:
         try:
-            with page.expect_file_chooser(timeout=6000) as fc_info:
-                trigger = page.locator(
+            target_input = page.locator("#target_serey_thumbnail_input")
+            target_input.set_input_files(thumb_file_path)
+            # React এর চেঞ্জ ইভেন্ট পাঠানো
+            page.evaluate("""() => {
+                const inp = document.getElementById('target_serey_thumbnail_input');
+                if (inp) {
+                    inp.dispatchEvent(new Event('input', { bubbles: true }));
+                    inp.dispatchEvent(new Event('change', { bubbles: true }));
+                }
+            }""")
+            print("✅ লোকাল থাম্বনেইল ফাইল সরাসরি ইনপুট বক্সে সেট করা হয়েছে!", flush=True)
+            uploaded = True
+        except Exception as e:
+            print(f"সরাসরি ইনপুট সেট নোটিশ: {e}", flush=True)
+
+    # ২. ফলব্যাক হিসেবে FileChooser ব্যবহার
+    if not uploaded:
+        try:
+            with page.expect_file_chooser(timeout=5000) as fc_info:
+                add_card = page.locator(
                     ".ant-upload-select-picture-card,"
                     " div:has-text('Thumbnail') .ant-upload,"
                     " .ant-upload"
                 ).first
-                trigger.scroll_into_view_if_needed()
-                trigger.click(force=True)
+                add_card.scroll_into_view_if_needed()
+                add_card.click(force=True)
             fc_info.value.set_files(thumb_file_path)
             print("✅ FileChooser দিয়ে থাম্বনেইল ফাইল সেট করা হয়েছে!", flush=True)
-            upload_done = True
+            uploaded = True
         except Exception as e:
-            print(f"FileChooser ফলব্যাক নোটিশ: {e}", flush=True)
+            print(f"FileChooser নোটিশ: {e}", flush=True)
 
-    # পদ্ধতি ৩: আনহাইড করে ফাইল পাঠানো
-    if not upload_done:
-        try:
-            page.evaluate("""() => {
-                document.querySelectorAll("input[type='file']").forEach(el => {
-                    el.style.display = 'block';
-                });
-            }""")
-            page.set_input_files("input[type='file']", thumb_file_path)
-            print("✅ JS Unhide করে ইনপুটে ফাইল সেট করা হয়েছে!", flush=True)
-            upload_done = True
-        except Exception as e:
-            print(f"Unhide ফলব্যাক নোটিশ: {e}", flush=True)
-
-    # থাম্বনেইল সার্ভারে সেভ হয়ে প্রিভিউ বা (Reset) আসা পর্যন্ত অপেক্ষা
-    print(
-        "⏳ সেরি সার্ভারে থাম্বনেইল প্রসেসিং ও প্রিভিউ কনফার্মেশন অপেক্ষা...",
-        flush=True,
-    )
+    # থাম্বনেইল ক্লাউডে প্রসেস হয়ে প্রিভিউ লোড হওয়া পর্যন্ত অপেক্ষা
+    print("⏳ সেরি ক্লাউডে থাম্বনেইল সেভ ও প্রিভিউ আসার অপেক্ষা করা হচ্ছে...", flush=True)
     for s in range(25):
         time.sleep(1)
-        is_ready = page.evaluate("""() => {
-            const hasImg = !!document.querySelector('.ant-upload-list-item img, .ant-upload-list img, .ant-upload-select-picture-card img');
-            const hasDone = !!document.querySelector('.ant-upload-list-item-done, .ant-upload-list-item');
-            const hasReset = Array.from(document.querySelectorAll('*')).some(el => {
-                const text = el.innerText || '';
-                return text.includes('Reset') || text.includes('(Reset)');
+        preview_status = page.evaluate("""() => {
+            const previewImgs = Array.from(document.querySelectorAll('.ant-upload-list-item img, .ant-upload-list img, .ant-upload-select-picture-card img'));
+            const hasRealImg = previewImgs.some(img => img.src && (img.src.startsWith('http') || img.src.startsWith('blob:') || img.src.startsWith('data:')));
+            if (hasRealImg) return true;
+
+            const hasDoneCard = document.querySelectorAll('.ant-upload-list-item-done, .ant-upload-list-item').length > 0;
+            const hasResetText = Array.from(document.querySelectorAll('*')).some(el => {
+                const t = (el.innerText || '').toLowerCase();
+                return t.includes('reset') || t.includes('(reset)');
             });
-            return hasImg || hasDone || hasReset;
+            return hasDoneCard || hasResetText;
         }""")
-        if is_ready:
-            print(
-                f"🎉 থাম্বনেইল সফলভাবে আপলোড ও দৃশ্যমান হয়েছে ({s+1} সেকেন্ডে)!",
-                flush=True,
-            )
+        if preview_status:
+            print(f"🎉 কভার থাম্বনেইল সফলভাবে যুক্ত ও দৃশ্যমান হয়েছে ({s+1} সেকেন্ডে)!", flush=True)
             time.sleep(2)
             return True
 
-    print(
-        "⚠️ থাম্বনেইল প্রিভিউ নিশ্চিত হতে পারেনি, পরবর্তী ধাপে যাওয়া হচ্ছে...",
-        flush=True,
-    )
-    return upload_done
+    print("⚠️ থাম্বনেইল প্রিভিউ নিশ্চিত হতে পারেনি, পোস্ট করার প্রক্রিয়া চালিয়ে নেওয়া হচ্ছে...", flush=True)
+    return uploaded
 
 
 def select_smart_category(page, selector_index, target_keywords, exclude_words):
@@ -511,9 +500,7 @@ def select_smart_category(page, selector_index, target_keywords, exclude_words):
     )
     time.sleep(1.5)
 
-    options = page.locator(
-        ".ant-select-item-option:visible, [role='option']:visible"
-    )
+    options = page.locator(".ant-select-item-option:visible, [role='option']:visible")
     count = options.count()
 
     clicked = False
@@ -524,11 +511,7 @@ def select_smart_category(page, selector_index, target_keywords, exclude_words):
                 continue
             if any(k.lower() in opt_text for k in target_keywords):
                 options.nth(i).click(force=True)
-                print(
-                    f"✅ ড্রপডাউন {selector_index+1}: সঠিক অপশন নির্বাচিত ->"
-                    f" {opt_text}",
-                    flush=True,
-                )
+                print(f"✅ ক্যাটাগরি অপশন নির্বাচিত: {opt_text}", flush=True)
                 clicked = True
                 break
 
@@ -551,10 +534,7 @@ def handle_category_modal(page, title, body):
     text = (title + " " + body).lower()
 
     exclude_words = ["football", "soccer"]
-    if any(
-        w in text
-        for w in "splinterlands game card battle sports quest pack".split()
-    ):
+    if any(w in text for w in "splinterlands game card battle sports quest pack".split()):
         cat_keywords = ["gaming", "games", "sports", "entertainment"]
         sub_cat_keywords = ["gaming", "esports", "games", "general"]
     elif any(w in text for w in "photo photography camera nature flower".split()):
@@ -570,20 +550,14 @@ def handle_category_modal(page, title, body):
     try:
         time.sleep(2)
         if page.locator("text=/reached your daily limit/i").count() > 0:
-            print(
-                "⚠️ Serey-র দৈনিক ৫টি পোস্টের সীমা পূর্ণ হয়েছে! 'Schedule post'"
-                " বাটনে ক্লিক করে শিডিউল করা হচ্ছে...",
-                flush=True,
-            )
+            print("⚠️ দৈনিক পোস্টের সীমা পূর্ণ হয়েছে! 'Schedule post' করা হচ্ছে...", flush=True)
             sched_btn = page.locator("button:has-text('Schedule post')").first
             if sched_btn.is_visible():
                 sched_btn.click(force=True)
                 time.sleep(3)
                 return True
 
-        page.wait_for_selector(
-            ".ant-modal, [role='dialog']", state="visible", timeout=8000
-        )
+        page.wait_for_selector(".ant-modal, [role='dialog']", state="visible", timeout=8000)
         time.sleep(1.5)
 
         select_smart_category(page, 0, cat_keywords, exclude_words)
@@ -606,10 +580,9 @@ def handle_category_modal(page, title, body):
     return False
 
 
-def post_with_browser(title, body, thumbnail_url):
+def post_with_browser(title, body, thumb_file_path):
     print("🌐 ভার্চুয়াল ক্রোম ব্রাউজার চালু করা হচ্ছে...", flush=True)
 
-    thumb_file_path = download_safe_image(thumbnail_url)
     formatted_body = convert_markdown_to_serey_html(body)
 
     with sync_playwright() as p:
@@ -643,24 +616,21 @@ def post_with_browser(title, body, thumbnail_url):
             time.sleep(3)
 
             clear_welcome_banner(page)
-
             perform_serey_login(page)
             clear_welcome_banner(page)
 
             page.wait_for_selector(
-                "div[contenteditable='true'], .ql-editor,"
-                " [placeholder*='content' i]",
+                "div[contenteditable='true'], .ql-editor, [placeholder*='content' i]",
                 state="visible",
                 timeout=30000,
             )
             time.sleep(1)
 
-            # ১. টাইটেল পূরণ
+            # ১. টাইটেল বসানো
             print(f"✍️ টাইটেল বসানো হচ্ছে: {title}", flush=True)
             title_input = page.locator(
                 "textarea[name='title'], input[name='title'],"
-                " textarea[placeholder*='itle' i], input[placeholder*='itle'"
-                " i]"
+                " textarea[placeholder*='itle' i], input[placeholder*='itle' i]"
             ).first
             title_input.scroll_into_view_if_needed()
             title_input.click(force=True)
@@ -669,17 +639,16 @@ def post_with_browser(title, body, thumbnail_url):
 
             clear_welcome_banner(page)
 
-            # ২. কভার থাম্বনেইল ছবি আপলোড (উন্নত নির্ভরযোগ্য মেথড)
+            # ২. ডাউনলোড করা থাম্বনেইল ফাইলটি আপলোড করা
             if thumb_file_path and os.path.exists(thumb_file_path):
                 upload_thumbnail_to_serey(page, thumb_file_path)
 
             clear_welcome_banner(page)
 
-            # ৩. মূল কনটেন্ট পূরণ
+            # ৩. মূল কন্টেন্ট বসানো
             print("✍️ ব্লগের মূল কন্টেন্ট ও ছবি বসানো হচ্ছে...", flush=True)
             editor = page.locator(
-                "div[contenteditable='true'], .ql-editor,"
-                " [placeholder*='content' i]"
+                "div[contenteditable='true'], .ql-editor, [placeholder*='content' i]"
             ).first
             editor.scroll_into_view_if_needed()
             editor.click(force=True)
@@ -700,14 +669,13 @@ def post_with_browser(title, body, thumbnail_url):
                 }
             }""",
                 [
-                    "div[contenteditable='true'], .ql-editor,"
-                    " [placeholder*='content' i]",
+                    "div[contenteditable='true'], .ql-editor, [placeholder*='content' i]",
                     formatted_body,
                 ],
             )
             time.sleep(3)
 
-            print("✅ ব্লগের কন্টেন্ট ও ছবি সফলভাবে লোড হয়েছে!", flush=True)
+            print("✅ ব্লগের কন্টেন্ট ও ছবি লোড সম্পন্ন!", flush=True)
             clear_welcome_banner(page)
 
             # ৪. প্রথম Publish বাটনে ক্লিক
@@ -722,10 +690,10 @@ def post_with_browser(title, body, thumbnail_url):
             )
             time.sleep(4)
 
-            # ৫. ক্যাটাগরি মোডাল ও ফাইনাল Publish
+            # ৫. ক্যাটাগরি মোডাল এবং চূড়ান্ত Publish
             handle_category_modal(page, title, body)
 
-            # ৬. পোস্ট লাইভ হওয়ার অপেক্ষা
+            # ৬. পোস্ট লাইভ হওয়া পর্যন্ত অপেক্ষা
             print("⏳ পোস্ট লাইভ হওয়ার অপেক্ষা করা হচ্ছে...", flush=True)
             for wait_round in range(1, 8):
                 time.sleep(3)
@@ -741,10 +709,7 @@ def post_with_browser(title, body, thumbnail_url):
                     return True
 
                 if is_post_live_on_serey(title):
-                    print(
-                        f"🎉🎉 পোস্টটি সেরি প্রোফাইলে লাইভ পাওয়া গেছে: {title}",
-                        flush=True,
-                    )
+                    print(f"🎉🎉 পোস্টটি সেরি প্রোফাইলে লাইভ পাওয়া গেছে: {title}", flush=True)
                     page.screenshot(path="serey_post_result.png")
                     browser.close()
                     return True
@@ -758,11 +723,6 @@ def post_with_browser(title, body, thumbnail_url):
                 pass
         finally:
             browser.close()
-            if thumb_file_path and os.path.exists(thumb_file_path):
-                try:
-                    os.remove(thumb_file_path)
-                except Exception:
-                    pass
 
     return False
 
@@ -776,15 +736,12 @@ def main():
     data = load_data()
     current_time = time.time()
     data["timestamps"] = [
-        t
-        for t in data.get("timestamps", [])
-        if current_time - t < DAY_IN_SECONDS
+        t for t in data.get("timestamps", []) if current_time - t < DAY_IN_SECONDS
     ]
 
     if len(data["timestamps"]) >= MAX_DAILY_POSTS:
         print(
-            f"আজকের দৈনিক সীমা ({MAX_DAILY_POSTS} টি পোস্ট) পূর্ণ হয়েছে।"
-            " পরবর্তী ২৪ ঘণ্টার জন্য অপেক্ষা করা হচ্ছে।",
+            f"আজকের দৈনিক সীমা ({MAX_DAILY_POSTS} টি পোস্ট) পূর্ণ হয়েছে। পরবর্তী ২৪ ঘণ্টার জন্য অপেক্ষা করা হচ্ছে।",
             flush=True,
         )
         return
@@ -810,22 +767,36 @@ def main():
 
     title = post_info.get("title", "")
     body = post_info.get("body", "")
-    first_image_url = find_first_image_url(post_info, body)
 
-    print(f"\nপ্রসেস করা হচ্ছে: {title}", flush=True)
-    print(f"🖼️ পোস্টের প্রথম ছবি (থাম্বনেইল): {first_image_url[:60]}...", flush=True)
+    print(f"\n==========================================", flush=True)
+    print(f"📌 প্রসেস করা হচ্ছে: {title}", flush=True)
 
-    success = post_with_browser(title, body, first_image_url)
+    # ধাপ ১: ব্লার্টের পোস্ট থেকে সব ছবির লিঙ্ক সংগ্রহ
+    image_urls = extract_all_images(post_info, body)
+    print(f"🖼️ ব্লার্ট পোস্টে মোট {len(image_urls)}টি ছবির লিঙ্ক পাওয়া গেছে।", flush=True)
+
+    # ধাপ ২: ব্রাউজার চালু করার আগেই ব্লার্টের প্রথম থাম্বনেইল ডিস্কে ডাউনলোড করা
+    downloaded_thumb_file = download_blurt_thumbnail(image_urls)
+
+    # ধাপ ৩: ব্রাউজার চালু করে ডাউনলোড করা ফাইল দিয়ে পোস্ট করা
+    success = post_with_browser(title, body, downloaded_thumb_file)
+
+    # ধাপ ৪: আপলোড শেষ হলে অস্থায়ী থাম্বনেইল ফাইলটি মুছে ফেলা
+    if downloaded_thumb_file and os.path.exists(downloaded_thumb_file):
+        try:
+            os.remove(downloaded_thumb_file)
+        except Exception:
+            pass
 
     if success:
         data.setdefault("posted", []).append(permlink_to_post)
         data.setdefault("timestamps", []).append(current_time)
-        print("ডাটা সেভ করা হয়েছে।")
+        print("✅ ডাটা সফলভাবে সেভ করা হয়েছে।")
     else:
         data["queue"].append(permlink_to_post)
 
     save_data(data)
-    print("\nপ্রক্রিয়া সম্পূর্ণ হয়েছে।")
+    print("==========================================\nপ্রক্রিয়া সম্পূর্ণ হয়েছে।")
 
 
 if __name__ == "__main__":
