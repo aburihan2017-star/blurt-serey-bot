@@ -8,7 +8,7 @@ import urllib.parse
 from playwright.sync_api import sync_playwright
 import requests
 
-# কনফিগারেশন (প্রয়োজনে aktaruzam123 ও ebrahim123 দিয়ে পরিবর্তন করতে পারেন)
+# কনফিগারেশন
 BLURT_USER = os.environ.get("BLURT_USERNAME", "aburihan1")
 SEREY_USER = os.environ.get("SEREY_USERNAME", "raihan123")
 SEREY_PASSWORD = os.environ.get("SEREY_POSTING_KEY")
@@ -22,7 +22,6 @@ BLURT_NODES = [
 ]
 
 DATA_FILE = "automation_data.json"
-# আপনার নির্দেশ অনুযায়ী ২৪ ঘণ্টায় ঠিক ২টি পোস্ট
 MAX_DAILY_POSTS = 2
 DAY_IN_SECONDS = 86400
 
@@ -266,23 +265,41 @@ def convert_markdown_to_serey_html(raw_body):
     return "".join(html_parts)
 
 
+def convert_and_save_standard_jpeg(content_bytes):
+    """যেকোনো ফরম্যাটের ছবিকে ১০০% স্ট্যান্ডার্ড জেপিইজিতে রূপান্তর"""
+    target_path = os.path.abspath("temp_final_thumbnail.jpg")
+    try:
+        from io import BytesIO
+        from PIL import Image
+
+        img = Image.open(BytesIO(content_bytes))
+        rgb_img = img.convert("RGB")
+        rgb_img.thumbnail((1200, 800))
+        rgb_img.save(target_path, "JPEG", quality=90)
+        print("✅ থাম্বনেইল স্ট্যান্ডার্ড JPEG ফরম্যাটে কনভার্ট সফল!", flush=True)
+        return target_path
+    except Exception:
+        # Pillow না থাকলেও বাইটস রাইট করা
+        with open(target_path, "wb") as f:
+            f.write(content_bytes)
+        return target_path
+
+
 def download_safe_image(img_url):
-    """AI Studio Base64 এবং সাধারণ ইমেজ ফাইল তৈরি"""
+    """AI Studio এবং যেকোনো অনলাইন ছবি নিশ্চিতভাবে ডাউনলোড করা"""
     if not img_url:
         return None
 
+    # ১. AI Studio Base64 ডিকোড
     if str(img_url).startswith("data:image"):
         try:
-            header, b64_data = img_url.split(",", 1)
+            _, b64_data = img_url.split(",", 1)
             img_bytes = base64.b64decode(b64_data)
-            ext = ".png" if "png" in header else ".jpg"
-            target_path = os.path.abspath(f"temp_final_thumbnail{ext}")
-            with open(target_path, "wb") as f:
-                f.write(img_bytes)
-            return target_path
-        except Exception:
-            pass
+            return convert_and_save_standard_jpeg(img_bytes)
+        except Exception as e:
+            print(f"Base64 ডিকোড নোটিশ: {e}", flush=True)
 
+    # ২. সাধারণ URL ডাউনলোড
     headers = {
         "User-Agent": (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
@@ -298,20 +315,11 @@ def download_safe_image(img_url):
         try:
             r = requests.get(url, headers=headers, timeout=20)
             if r.status_code == 200 and len(r.content) > 1000:
-                content = r.content
-                if content[:4] == b"\x89PNG":
-                    ext = ".png"
-                elif content[:3] == b"\xff\xd8\xff":
-                    ext = ".jpg"
-                elif b"WEBP" in content[:14]:
-                    ext = ".webp"
-                else:
-                    ext = ".png"
-
-                target_path = os.path.abspath(f"temp_final_thumbnail{ext}")
-                with open(target_path, "wb") as f:
-                    f.write(content)
-                return target_path
+                print(
+                    f"✅ কভার ছবি ডাউনলোড সফল ({len(r.content)} bytes)",
+                    flush=True,
+                )
+                return convert_and_save_standard_jpeg(r.content)
         except Exception:
             pass
 
@@ -319,10 +327,7 @@ def download_safe_image(img_url):
     try:
         r = requests.get(fallback_url, timeout=15)
         if r.status_code == 200:
-            target_path = os.path.abspath("temp_final_thumbnail.jpg")
-            with open(target_path, "wb") as f:
-                f.write(r.content)
-            return target_path
+            return convert_and_save_standard_jpeg(r.content)
     except Exception:
         pass
 
@@ -444,12 +449,12 @@ def handle_category_modal(page, title, body):
         sub_cat_keywords = ["daily", "life", "general"]
 
     try:
-        # ১. যদি দৈনিক ৫-পোস্ট লিমিট মোডাল আসে (You've reached your daily limit)
+        # ৫-পোস্ট লিমিট পপ-আপ হ্যান্ডেল
         time.sleep(2)
         if page.locator("text=/reached your daily limit/i").count() > 0:
             print(
                 "⚠️ Serey-র দৈনিক ৫টি পোস্টের সীমা পূর্ণ হয়েছে! 'Schedule post'"
-                " বাটনে ক্লিক করে আগামীকালের জন্য শিডিউল করা হচ্ছে...",
+                " বাটনে ক্লিক করে শিডিউল করা হচ্ছে...",
                 flush=True,
             )
             sched_btn = page.locator("button:has-text('Schedule post')").first
@@ -466,7 +471,6 @@ def handle_category_modal(page, title, body):
         select_smart_category(page, 0, cat_keywords, exclude_words)
         select_smart_category(page, 1, sub_cat_keywords, exclude_words)
 
-        # ফাইনাল Publish বাটনে ক্লিক
         page.evaluate(
             """() => {
             const modal = document.querySelector('.ant-modal, [role="dialog"]');
@@ -547,39 +551,40 @@ def post_with_browser(title, body, thumbnail_url):
 
             clear_welcome_banner(page)
 
-            # ২. থাম্বনেইল ছবি আপলোড
+            # ২. থাম্বনেইল ছবি নিশ্চিত আপলোড (Ant Design FileChooser)
             if thumb_file_path and os.path.exists(thumb_file_path):
                 print(
-                    "🖼️ কভার থাম্বনেইল ছবি আপলোড করা হচ্ছে...", flush=True
+                    "🖼️ কভার থাম্বনেইল ছবি 'Add' বক্সে আপলোড করা হচ্ছে...",
+                    flush=True,
                 )
                 try:
-                    # ফাইল ইনপুট উপাদান সরাসরি টার্গেট করে আপলোড
-                    page.set_input_files(
-                        "div:has-text('Thumbnail') input[type='file'],"
-                        " .ant-upload input[type='file'], input[type='file']",
-                        thumb_file_path,
-                    )
+                    # Ant Design-এর থাম্বনেইল আপলোড কার্ডে ক্লিক করে ফাইল পাঠানো
+                    with page.expect_file_chooser(timeout=8000) as fc_info:
+                        page.evaluate(
+                            """() => {
+                            const addBox = Array.from(document.querySelectorAll('*')).find(el => el.innerText && el.innerText.trim() === 'Add');
+                            if (addBox) {
+                                addBox.click();
+                            } else {
+                                const input = document.querySelector(".ant-upload input[type='file'], input[accept*='image']");
+                                if (input) input.click();
+                            }
+                        }"""
+                        )
+                    file_chooser = fc_info.value
+                    file_chooser.set_files(thumb_file_path)
                     print(
-                        "✅ থাম্বনেইল ফাইলে সফলভাবে সেট করা হয়েছে!", flush=True
+                        "✅ ফাইল সিলেক্টর সফলভাবে ফাইল গ্রহণ করেছে!", flush=True
                     )
-                except Exception:
-                    try:
-                        add_card = page.locator("text='Add'").first
-                        if add_card.is_visible():
-                            with page.expect_file_chooser(
-                                timeout=4000
-                            ) as fc_info:
-                                add_card.click(force=True)
-                            fc_info.value.set_files(thumb_file_path)
-                    except Exception as e:
-                        print(f"FileChooser নোটিশ: {e}", flush=True)
+                except Exception as e:
+                    print(f"FileChooser ট্রাই নোটিশ: {e}", flush=True)
 
-                # সেরি ক্লাউডে আপলোড হওয়া ও (Reset) দৃশ্যমান হওয়ার নিশ্চিত অপেক্ষা
+                # সেরি ক্লাউডে আপলোড ও (Reset) দৃশ্যমান হওয়া পর্যন্ত অপেক্ষা
                 print(
                     "⏳ থাম্বনেইল ক্লাউডে সেভ ও (Reset) দৃশ্যমান হওয়ার অপেক্ষা...",
                     flush=True,
                 )
-                for s in range(15):
+                for s in range(18):
                     time.sleep(1)
                     if (
                         page.locator("text='(Reset)'").count() > 0
@@ -703,7 +708,7 @@ def main():
         if current_time - t < DAY_IN_SECONDS
     ]
 
-    # আপনার নির্দেশ অনুযায়ী দিনে ঠিক ২টি পোস্ট
+    # দিনে ঠিক ২টি পোস্ট
     if len(data["timestamps"]) >= MAX_DAILY_POSTS:
         print(
             f"আজকের দৈনিক সীমা ({MAX_DAILY_POSTS} টি পোস্ট) পূর্ণ হয়েছে।"
