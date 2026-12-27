@@ -1,5 +1,5 @@
 import base64
-from datetime import datetime, timedelta
+from datetime import datetime
 import json
 import os
 import re
@@ -8,17 +8,17 @@ import urllib.parse
 from playwright.sync_api import sync_playwright
 import requests
 
-# কনফিগারেশন
+# কনফিগারেশন (প্রয়োজনে aktaruzam123 ও ebrahim123 দিয়ে পরিবর্তন করতে পারেন)
 BLURT_USER = os.environ.get("BLURT_USERNAME", "aburihan1")
 SEREY_USER = os.environ.get("SEREY_USERNAME", "raihan123")
 SEREY_PASSWORD = os.environ.get("SEREY_POSTING_KEY")
 
 BLURT_NODES = [
+    "https://rpc.blurt.world",
     "https://blurt-rpc.saboin.com",
     "https://rpc.blurt.one",
     "https://rpc.beblurt.com",
     "https://blurtrpc.dagobert.uk",
-    "https://rpc.blurt.world",
 ]
 
 DATA_FILE = "automation_data.json"
@@ -64,18 +64,20 @@ def save_data(data):
 
 
 def fetch_blurt_posts(posted_set):
-    print("📡 ব্লার্ট থেকে পোস্ট সংগ্রহ করা হচ্ছে...", flush=True)
+    """blurt.blog-এর অফিশিয়াল bridge এপিআই দিয়ে সমস্ত পোস্ট নিখুঁতভাবে সংগ্রহ"""
+    print(
+        f"📡 ব্লার্ট থেকে @{BLURT_USER}-এর পোস্ট খোঁজা হচ্ছে...", flush=True
+    )
     new_permlinks = []
 
+    # ১. অফিশিয়াল bridge.get_account_posts (যা blurt.blog ওয়েবসাইট নিজে ব্যবহার করে)
     try:
-        one_year_ago = datetime.utcnow() - timedelta(days=365)
-        before_date = one_year_ago.strftime("%Y-%m-%dT%H:%M:%S")
-        old_posts = blurt_call(
-            "condenser_api.get_discussions_by_author_before_date",
-            [BLURT_USER, "", before_date, 40],
+        bridge_posts = blurt_call(
+            "bridge.get_account_posts",
+            {"sort": "posts", "account": BLURT_USER, "limit": 50},
         )
-        if old_posts:
-            for p in reversed(old_posts):
+        if bridge_posts:
+            for p in reversed(bridge_posts):
                 plink = p.get("permlink")
                 if (
                     plink
@@ -84,22 +86,17 @@ def fetch_blurt_posts(posted_set):
                 ):
                     new_permlinks.append(plink)
     except Exception as e:
-        print(f"পুরনো পোস্ট ফেচ নোটিশ: {e}", flush=True)
+        print(f"Bridge পোস্ট ফেচ নোটিশ: {e}", flush=True)
 
+    # ২. ব্যাকআপ: condenser_api.get_discussions_by_author_before_date
     if not new_permlinks:
         try:
-            now_date = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S")
-            recent_posts = blurt_call(
+            author_posts = blurt_call(
                 "condenser_api.get_discussions_by_author_before_date",
-                [BLURT_USER, "", now_date, 50],
+                [BLURT_USER, "", "", 50],
             )
-            if not recent_posts:
-                recent_posts = blurt_call(
-                    "condenser_api.get_discussions_by_blog",
-                    [{"tag": BLURT_USER, "limit": 50}],
-                )
-            if recent_posts:
-                for p in reversed(recent_posts):
+            if author_posts:
+                for p in reversed(author_posts):
                     plink = p.get("permlink")
                     if (
                         plink
@@ -108,7 +105,26 @@ def fetch_blurt_posts(posted_set):
                     ):
                         new_permlinks.append(plink)
         except Exception as e:
-            print(f"সাম্প্রতিক পোস্ট ফেচ নোটিশ: {e}", flush=True)
+            print(f"Author পোস্ট ফেচ নোটিশ: {e}", flush=True)
+
+    # ৩. ব্যাকআপ: condenser_api.get_discussions_by_blog
+    if not new_permlinks:
+        try:
+            blog_posts = blurt_call(
+                "condenser_api.get_discussions_by_blog",
+                [{"tag": BLURT_USER, "limit": 50}],
+            )
+            if blog_posts:
+                for p in reversed(blog_posts):
+                    plink = p.get("permlink")
+                    if (
+                        plink
+                        and plink not in posted_set
+                        and plink not in new_permlinks
+                    ):
+                        new_permlinks.append(plink)
+        except Exception as e:
+            print(f"Blog পোস্ট ফেচ নোটিশ: {e}", flush=True)
 
     print(
         f"✅ ব্লার্ট থেকে মোট {len(new_permlinks)}টি আনপোস্টেড পোস্ট পাওয়া গেছে!",
@@ -266,7 +282,6 @@ def convert_markdown_to_serey_html(raw_body):
 
 
 def convert_and_save_standard_jpeg(content_bytes):
-    """যেকোনো ফরম্যাটের ছবিকে ১০০% স্ট্যান্ডার্ড জেপিইজিতে রূপান্তর"""
     target_path = os.path.abspath("temp_final_thumbnail.jpg")
     try:
         from io import BytesIO
@@ -276,21 +291,18 @@ def convert_and_save_standard_jpeg(content_bytes):
         rgb_img = img.convert("RGB")
         rgb_img.thumbnail((1200, 800))
         rgb_img.save(target_path, "JPEG", quality=90)
-        print("✅ থাম্বনেইল স্ট্যান্ডার্ড JPEG ফরম্যাটে কনভার্ট সফল!", flush=True)
+        print("✅ থাম্বনেইল স্ট্যান্ডার্ড JPEG ফরম্যাটে প্রস্তুত!", flush=True)
         return target_path
     except Exception:
-        # Pillow না থাকলেও বাইটস রাইট করা
         with open(target_path, "wb") as f:
             f.write(content_bytes)
         return target_path
 
 
 def download_safe_image(img_url):
-    """AI Studio এবং যেকোনো অনলাইন ছবি নিশ্চিতভাবে ডাউনলোড করা"""
     if not img_url:
         return None
 
-    # ১. AI Studio Base64 ডিকোড
     if str(img_url).startswith("data:image"):
         try:
             _, b64_data = img_url.split(",", 1)
@@ -299,7 +311,6 @@ def download_safe_image(img_url):
         except Exception as e:
             print(f"Base64 ডিকোড নোটিশ: {e}", flush=True)
 
-    # ২. সাধারণ URL ডাউনলোড
     headers = {
         "User-Agent": (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
@@ -410,6 +421,11 @@ def select_smart_category(page, selector_index, target_keywords, exclude_words):
                 continue
             if any(k.lower() in opt_text for k in target_keywords):
                 options.nth(i).click(force=True)
+                print(
+                    f"✅ ড্রপডাউন {selector_index+1}: সঠিক অপশন নির্বাচিত ->"
+                    f" {opt_text}",
+                    flush=True,
+                )
                 clicked = True
                 break
 
@@ -449,7 +465,6 @@ def handle_category_modal(page, title, body):
         sub_cat_keywords = ["daily", "life", "general"]
 
     try:
-        # ৫-পোস্ট লিমিট পপ-আপ হ্যান্ডেল
         time.sleep(2)
         if page.locator("text=/reached your daily limit/i").count() > 0:
             print(
@@ -551,40 +566,37 @@ def post_with_browser(title, body, thumbnail_url):
 
             clear_welcome_banner(page)
 
-            # ২. থাম্বনেইল ছবি নিশ্চিত আপলোড (Ant Design FileChooser)
+            # ২. থাম্বনেইল ছবি আপলোড
             if thumb_file_path and os.path.exists(thumb_file_path):
                 print(
-                    "🖼️ কভার থাম্বনেইল ছবি 'Add' বক্সে আপলোড করা হচ্ছে...",
-                    flush=True,
+                    "🖼️ কভার থাম্বনেইল ছবি আপলোড করা হচ্ছে...", flush=True
                 )
                 try:
-                    # Ant Design-এর থাম্বনেইল আপলোড কার্ডে ক্লিক করে ফাইল পাঠানো
-                    with page.expect_file_chooser(timeout=8000) as fc_info:
-                        page.evaluate(
-                            """() => {
-                            const addBox = Array.from(document.querySelectorAll('*')).find(el => el.innerText && el.innerText.trim() === 'Add');
-                            if (addBox) {
-                                addBox.click();
-                            } else {
-                                const input = document.querySelector(".ant-upload input[type='file'], input[accept*='image']");
-                                if (input) input.click();
-                            }
-                        }"""
-                        )
-                    file_chooser = fc_info.value
-                    file_chooser.set_files(thumb_file_path)
-                    print(
-                        "✅ ফাইল সিলেক্টর সফলভাবে ফাইল গ্রহণ করেছে!", flush=True
+                    page.set_input_files(
+                        "div:has-text('Thumbnail') input[type='file'],"
+                        " .ant-upload input[type='file'], input[type='file']",
+                        thumb_file_path,
                     )
-                except Exception as e:
-                    print(f"FileChooser ট্রাই নোটিশ: {e}", flush=True)
+                    print(
+                        "✅ থাম্বনেইল ফাইলে সফলভাবে সেট করা হয়েছে!", flush=True
+                    )
+                except Exception:
+                    try:
+                        add_card = page.locator("text='Add'").first
+                        if add_card.is_visible():
+                            with page.expect_file_chooser(
+                                timeout=4000
+                            ) as fc_info:
+                                add_card.click(force=True)
+                            fc_info.value.set_files(thumb_file_path)
+                    except Exception as e:
+                        print(f"FileChooser নোটিশ: {e}", flush=True)
 
-                # সেরি ক্লাউডে আপলোড ও (Reset) দৃশ্যমান হওয়া পর্যন্ত অপেক্ষা
                 print(
                     "⏳ থাম্বনেইল ক্লাউডে সেভ ও (Reset) দৃশ্যমান হওয়ার অপেক্ষা...",
                     flush=True,
                 )
-                for s in range(18):
+                for s in range(15):
                     time.sleep(1)
                     if (
                         page.locator("text='(Reset)'").count() > 0
@@ -708,7 +720,7 @@ def main():
         if current_time - t < DAY_IN_SECONDS
     ]
 
-    # দিনে ঠিক ২টি পোস্ট
+    # দিনে ২টি পোস্ট
     if len(data["timestamps"]) >= MAX_DAILY_POSTS:
         print(
             f"আজকের দৈনিক সীমা ({MAX_DAILY_POSTS} টি পোস্ট) পূর্ণ হয়েছে।"
