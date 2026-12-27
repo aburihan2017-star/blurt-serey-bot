@@ -121,7 +121,6 @@ def get_post_details(permlink):
 
 
 def get_recent_serey_posts():
-    """সেরির প্রোফাইলে বর্তমানে থাকা পোস্টগুলোর আইডি ও টাইটেল তালিকা"""
     try:
         url = f"https://global-api.serey.io/api/v2/serey-web/list-by-author?author={SEREY_USER}&limit=10&offset=0"
         r = requests.get(url, headers=BASE_HEADERS, timeout=12)
@@ -133,7 +132,6 @@ def get_recent_serey_posts():
 
 
 def is_post_already_on_serey(title, current_serey_posts):
-    """চেক করা পোস্টটি ইতিমধ্যে সেরিতে আছে কিনা"""
     t_clean = title.strip().lower()
     for p in current_serey_posts:
         p_title = p.get("title", "").strip().lower()
@@ -143,7 +141,6 @@ def is_post_already_on_serey(title, current_serey_posts):
 
 
 def find_first_image_url(post_info, body):
-    """পোস্টের একদম প্রথম ছবিটির (থাম্বনেইল) লিঙ্ক খুঁজে বের করা"""
     # ১. json_metadata থেকে প্রথম ছবি
     try:
         meta_str = post_info.get("json_metadata", "{}")
@@ -157,19 +154,19 @@ def find_first_image_url(post_info, body):
     except Exception:
         pass
 
-    # ২. Markdown এর প্রথম ছবি ![alt](url)
+    # ২. Markdown এর প্রথম ছবি
     md_match = re.search(r"!\[.*?\]\s*\(\s*([^\s\)\"\']+)\s*\)", body)
     if md_match:
         u = md_match.group(1).strip()
         if u.startswith("http"):
             return u
 
-    # ৩. HTML এর প্রথম ছবি <img src="...">
+    # ৩. HTML এর প্রথম ছবি
     html_match = re.search(r'<img[^>]+src=["\'](https?://[^"\']+)["\']', body, re.IGNORECASE)
     if html_match:
         return html_match.group(1).strip()
 
-    # ৪. টেক্সটে থাকা সরাসরি ইমেজ লিংক
+    # ৪. সরাসরি ইমেজ লিংক
     raw_match = re.search(
         r"(https?://[^\s<>\"\']+?\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s<>\"\']*)?)",
         body,
@@ -191,7 +188,6 @@ def find_first_image_url(post_info, body):
 
 
 def download_single_thumbnail(img_url):
-    """শুধুমাত্র প্রথম ছবিটি ডিস্কে নিশ্চিতভাবে ডাউনলোড করা (ক্লাউডফ্লেয়ার ব্লক বাইপাস সহ)"""
     target_file = os.path.abspath("blurt_thumbnail.jpg")
 
     if os.path.exists(target_file):
@@ -206,14 +202,10 @@ def download_single_thumbnail(img_url):
 
     print(f"📥 শুধুমাত্র প্রথম থাম্বনেইল ছবিটি ডাউনলোড করা হচ্ছে:\n🔗 {img_url}", flush=True)
 
-    # ডাউনলোডের বিকল্প মিরর (ক্লাউডফ্লেয়ার 403 বাইপাস করার জন্য)
     candidate_urls = [img_url]
-
-    # Weserv Global Proxy (গিটহাব রানারে ক্লাউডফ্লেয়ার ব্লক বাইপাস করে)
     safe_weserv = f"https://images.weserv.nl/?url={urllib.parse.quote(img_url)}"
     candidate_urls.append(safe_weserv)
 
-    # যদি Ecency হয় তবে Hive এবং Steemit মিরর
     if "images.ecency.com" in img_url:
         candidate_urls.append(img_url.replace("images.ecency.com", "images.hive.blog"))
         candidate_urls.append(img_url.replace("images.ecency.com", "cdn.steemitimages.com"))
@@ -227,7 +219,6 @@ def download_single_thumbnail(img_url):
         "Referer": "https://blurt.blog/",
     }
 
-    # পাইথন রিকোয়েস্টে ডাউনলোড চেষ্টা
     for u in candidate_urls:
         try:
             r = requests.get(u, headers=headers, timeout=15, verify=False)
@@ -251,7 +242,6 @@ def download_single_thumbnail(img_url):
         except Exception:
             pass
 
-    # যদি পাইথন রিকোয়েস্ট ব্লক খায়, তবে সিস্টেমের curl কমান্ড দিয়ে চেষ্টা
     try:
         cmd = [
             "curl",
@@ -386,14 +376,12 @@ def perform_serey_login(page):
 
 
 def upload_thumbnail_to_serey(page, thumb_file_path):
-    """ডাউনলোড করা ফাইলটি সরাসরি সেরির Thumbnail বক্সে আপলোড করা"""
     if not thumb_file_path or not os.path.exists(thumb_file_path):
         print("⚠️ লোকাল থাম্বনেইল ফাইল খুঁজে পাওয়া যায়নি!", flush=True)
         return False
 
     print("🖼️ লোকাল থাম্বনেইল ফাইল সেরির Thumbnail বক্সে বসানো হচ্ছে...", flush=True)
 
-    # স্ক্রল করে Thumbnail বক্স সামনে আনা
     try:
         thumb_box = page.locator(".ant-upload-select-picture-card, div:has-text('Thumbnail') .ant-upload, .ant-upload").first
         thumb_box.scroll_into_view_if_needed()
@@ -403,7 +391,6 @@ def upload_thumbnail_to_serey(page, thumb_file_path):
 
     uploaded = False
 
-    # ১. সরাসরি input[type='file'] এ ফাইল দেওয়া
     try:
         file_input = page.locator(".ant-upload-select-picture-card input[type='file'], .ant-upload input[type='file']:not(.ql-image)").first
         if file_input.count() > 0:
@@ -413,7 +400,6 @@ def upload_thumbnail_to_serey(page, thumb_file_path):
     except Exception as e:
         print(f"সরাসরি ইনপুট সেট নোটিশ: {e}", flush=True)
 
-    # ২. ফলব্যাক হিসেবে FileChooser
     if not uploaded:
         try:
             with page.expect_file_chooser(timeout=5000) as fc_info:
@@ -425,7 +411,6 @@ def upload_thumbnail_to_serey(page, thumb_file_path):
         except Exception as e:
             print(f"FileChooser নোটিশ: {e}", flush=True)
 
-    # থাম্বনেইল ক্লাউডে প্রসেস হয়ে প্রিভিউ হওয়া পর্যন্ত অপেক্ষা
     print("⏳ সেরি ক্লাউডে থাম্বনেইল আপলোড সম্পন্ন হওয়ার অপেক্ষা করা হচ্ছে...", flush=True)
     for s in range(25):
         time.sleep(1)
@@ -445,46 +430,59 @@ def upload_thumbnail_to_serey(page, thumb_file_path):
 
 
 def select_smart_category(page, selector_index, target_keywords, exclude_words):
-    page.evaluate(
-        """(idx) => {
-        const modal = document.querySelector('.ant-modal, [role="dialog"]');
-        if (modal) {
-            const selectors = modal.querySelectorAll('.ant-select-selector');
-            if (selectors.length > idx) {
-                selectors[idx].dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-                selectors[idx].click();
+    print(f"⏳ ড্রপডাউন {selector_index+1} অপশন বাছাই করা হচ্ছে...", flush=True)
+    
+    # ড্রপডাউন ওপেন করা
+    try:
+        selectors = page.locator(".ant-modal .ant-select, [role='dialog'] .ant-select")
+        if selectors.count() > selector_index:
+            selectors.nth(selector_index).click(force=True)
+    except Exception:
+        page.evaluate("""(idx) => {
+            const modal = document.querySelector('.ant-modal, [role="dialog"]');
+            if (modal) {
+                const selectors = modal.querySelectorAll('.ant-select-selector');
+                if (selectors.length > idx) {
+                    selectors[idx].click();
+                }
             }
-        }
-    }""",
-        selector_index,
-    )
+        }""", selector_index)
+
     time.sleep(1.5)
 
-    options = page.locator(".ant-select-item-option:visible, [role='option']:visible")
+    options = page.locator(".ant-select-dropdown:visible .ant-select-item-option, .ant-select-item-option:visible, [role='option']:visible")
     count = options.count()
 
     clicked = False
+    chosen_name = ""
+
     if count > 0:
         for i in range(count):
-            opt_text = options.nth(i).inner_text().strip().lower()
-            if any(ex in opt_text for ex in exclude_words):
+            opt_text = options.nth(i).inner_text().strip()
+            opt_lower = opt_text.lower()
+            if any(ex in opt_lower for ex in exclude_words):
                 continue
-            if any(k.lower() in opt_text for k in target_keywords):
+            if any(k.lower() in opt_lower for k in target_keywords):
                 options.nth(i).click(force=True)
-                print(f"✅ ক্যাটাগরি অপশন নির্বাচিত: {opt_text}", flush=True)
+                chosen_name = opt_text
                 clicked = True
                 break
 
         if not clicked:
             for i in range(count):
-                opt_text = options.nth(i).inner_text().strip().lower()
-                if not any(ex in opt_text for ex in exclude_words):
+                opt_text = options.nth(i).inner_text().strip()
+                opt_lower = opt_text.lower()
+                if not any(ex in opt_lower for ex in exclude_words):
                     options.nth(i).click(force=True)
+                    chosen_name = opt_text
                     clicked = True
                     break
+
+        print(f"✅ ড্রপডাউন {selector_index+1} অপশন নির্বাচিত: {chosen_name}", flush=True)
     else:
         page.keyboard.press("ArrowDown")
         page.keyboard.press("Enter")
+        print(f"✅ ড্রপডাউন {selector_index+1} কীবোর্ড দ্বারা নির্বাচিত।", flush=True)
 
     time.sleep(1)
 
@@ -508,7 +506,10 @@ def handle_category_modal(page, title, body):
         sub_cat_keywords = ["daily", "life", "general"]
 
     try:
-        time.sleep(2)
+        # মোডাল দৃশ্যমান হওয়া পর্যন্ত অপেক্ষা (সর্বোচ্চ ১২ সেকেন্ড)
+        page.wait_for_selector(".ant-modal, [role='dialog']", state="visible", timeout=12000)
+        time.sleep(1.5)
+
         if page.locator("text=/reached your daily limit/i").count() > 0:
             print("⚠️ দৈনিক পোস্টের সীমা পূর্ণ হয়েছে! 'Schedule post' করা হচ্ছে...", flush=True)
             sched_btn = page.locator("button:has-text('Schedule post')").first
@@ -517,26 +518,42 @@ def handle_category_modal(page, title, body):
                 time.sleep(3)
                 return True
 
-        page.wait_for_selector(".ant-modal, [role='dialog']", state="visible", timeout=8000)
-        time.sleep(1.5)
-
+        # ১. ড্রপডাউন থেকে ক্যাটাগরি সিলেক্ট করা
         select_smart_category(page, 0, cat_keywords, exclude_words)
         select_smart_category(page, 1, sub_cat_keywords, exclude_words)
-        time.sleep(1.5)
+        time.sleep(2)
 
-        # মোডালের ভেতরের Publish বাটনে নিশ্চিত ক্লিক
-        modal_pub_btn = page.locator(
-            ".ant-modal button:has-text('Publish'), [role='dialog'] button:has-text('Publish'),"
-            " .ant-modal button.ant-btn-primary, [role='dialog'] button.ant-btn-primary"
-        ).first
+        # ২. চূড়ান্ত Publish বাটনে নিশ্চিত ক্লিক
+        print("🚀 ক্যাটাগরি মোডালের চূড়ান্ত Publish বাটনে ক্লিক করা হচ্ছে...", flush=True)
+        modal = page.locator(".ant-modal, [role='dialog']").first
+        modal_pub_btn = modal.locator("button.ant-btn-primary, button:has-text('Publish')").last
 
-        if modal_pub_btn.is_visible():
-            print("🚀 ক্যাটাগরি মোডালের চূড়ান্ত Publish বাটনে ক্লিক করা হচ্ছে...", flush=True)
+        try:
+            modal_pub_btn.scroll_into_view_if_needed()
             modal_pub_btn.click(force=True)
-            time.sleep(4)
-            return True
+            print("✅ প্লে-রাইট দিয়ে মোডাল Publish বাটনে সফল ক্লিক!", flush=True)
+        except Exception as e:
+            print(f"প্লে-রাইট মোডাল ক্লিক নোটিশ: {e}", flush=True)
+
+        # অতিরিক্ত নিশ্চয়তার জন্য JS ইভেন্ট ফায়ার করা
+        page.evaluate("""() => {
+            const modal = document.querySelector('.ant-modal, [role="dialog"]');
+            if (modal) {
+                const btns = Array.from(modal.querySelectorAll('button'));
+                const pBtn = btns.find(b => (b.innerText || '').trim().toLowerCase().includes('publish')) ||
+                             btns.find(b => b.classList.contains('ant-btn-primary'));
+                if (pBtn) {
+                    pBtn.removeAttribute('disabled');
+                    pBtn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+                    pBtn.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+                    pBtn.click();
+                }
+            }
+        }""")
+        time.sleep(4)
+        return True
     except Exception as e:
-        print(f"ক্যাটাগরি মোডাল নোটিশ: {e}", flush=True)
+        print(f"❌ ক্যাটাগরি মোডাল এরর: {e}", flush=True)
     return False
 
 
@@ -599,7 +616,7 @@ def post_with_browser(title, body, thumb_file_path, old_post_ids):
 
             clear_welcome_banner(page)
 
-            # ২. শুধুমাত্র প্রথম ডাউনলোড করা থাম্বনেইল ফাইলটি আপলোড
+            # ২. লোকাল থাম্বনেইল ফাইলটি আপলোড
             if thumb_file_path and os.path.exists(thumb_file_path):
                 upload_thumbnail_to_serey(page, thumb_file_path)
 
@@ -629,7 +646,8 @@ def post_with_browser(title, body, thumb_file_path, old_post_ids):
                 }
             }""",
                 [
-                    "div[contenteditable='true'], .ql-editor, [placeholder*='content' i]",
+                    "div[contenteditable='true'], .ql-editor,"
+                    " [placeholder*='content' i]",
                     formatted_body,
                 ],
             )
@@ -640,33 +658,37 @@ def post_with_browser(title, body, thumb_file_path, old_post_ids):
 
             # ৪. প্রথম Publish বাটনে ক্লিক
             print("🚀 প্রথম Publish বাটনে ক্লিক করা হচ্ছে...", flush=True)
-            page.evaluate(
-                """() => {
-                window.scrollTo(0, document.body.scrollHeight);
-                const btns = Array.from(document.querySelectorAll('button'));
-                const pubBtn = btns.find(b => b.textContent.trim() === 'Publish' && !b.closest('.ant-modal') && !b.closest('[role="dialog"]'));
-                if (pubBtn) pubBtn.click();
-            }"""
-            )
+            page.evaluate("() => window.scrollTo(0, document.body.scrollHeight)")
+            time.sleep(1)
+
+            pub_btn_main = page.locator("button.ant-btn-primary:has-text('Publish'), button:has-text('Publish')").first
+            if pub_btn_main.is_visible():
+                pub_btn_main.click(force=True)
+            else:
+                page.evaluate("""() => {
+                    const btns = Array.from(document.querySelectorAll('button'));
+                    const pubBtn = btns.find(b => (b.innerText || '').trim().includes('Publish'));
+                    if (pubBtn) pubBtn.click();
+                }""")
             time.sleep(4)
 
             # ৫. ক্যাটাগরি মোডাল এবং চূড়ান্ত Publish
             handle_category_modal(page, title, body)
 
-            # ৬. নতুন পোস্ট লাইভ হওয়া পর্যন্ত অপেক্ষা (পুরনো পোস্ট অগ্রাহ্য করে)
+            # ৬. নতুন পোস্ট লাইভ হওয়া পর্যন্ত অপেক্ষা
             print("⏳ নতুন পোস্ট লাইভ হওয়ার অপেক্ষা করা হচ্ছে...", flush=True)
-            for wait_round in range(1, 10):
+            for wait_round in range(1, 14):
                 time.sleep(3)
                 current_url = page.url.lower()
 
-                # ব্রাউজার ইউআরএল পরিবর্তন হলে
-                if f"/authors/{SEREY_USER.lower()}" in current_url and "write" not in current_url:
+                # ক. ইউআরএল পরিবর্তন হয়ে প্রোফাইল বা পোস্টে চলে গেলে
+                if "write" not in current_url and ("author" in current_url or SEREY_USER.lower() in current_url or "post" in current_url):
                     print(f"🎉🎉 নতুন পোস্ট সফলভাবে প্রকাশিত হয়েছে: {title}", flush=True)
                     page.screenshot(path="serey_post_result.png")
                     browser.close()
                     return True
 
-                # নতুন পোস্ট প্রোফাইলে এসেছে কিনা চেক করা
+                # খ. এপিআই তে নতুন পোস্ট নিশ্চিত পাওয়া গেলে
                 latest_posts = get_recent_serey_posts()
                 for p in latest_posts:
                     p_id = p.get("id") or p.get("permlink")
@@ -721,7 +743,6 @@ def main():
         print("পোস্ট করার মতো কোনো নতুন পোস্ট পাওয়া যায়নি।", flush=True)
         return
 
-    # বর্তমান সেরির পোস্ট তালিকা আনা (যাতে পুরনো পোস্ট স্কিপ করা যায়)
     current_serey_posts = get_recent_serey_posts()
     old_post_ids = {p.get("id") or p.get("permlink") for p in current_serey_posts}
 
@@ -739,9 +760,9 @@ def main():
         title = post_info.get("title", "")
         body = post_info.get("body", "")
 
-        # ১. যদি পোস্টটি ইতিমধ্যে সেরিতে থাকে, তবে সেটি স্কিপ করে পরেরটিতে যাওয়া
+        # পূর্বে পোস্ট করা থাকলে স্কিপ করা
         if is_post_already_on_serey(title, current_serey_posts):
-            print(f"ℹ️ '{title}' পোস্টটি ইতোমধ্যে সেরিতে রয়েছে। স্কিপ করে পরের পোস্টে যাওয়া হচ্ছে...", flush=True)
+            print(f"ℹ️ '{title}' পোস্টটি ইতোমধ্যে সেরিতে রয়েছে। স্কিপ করা হচ্ছে...", flush=True)
             data.setdefault("posted", []).append(permlink_to_post)
             save_data(data)
             continue
@@ -749,14 +770,13 @@ def main():
         print(f"\n==========================================", flush=True)
         print(f"📌 নতুন পোস্ট প্রসেস করা হচ্ছে: {title}", flush=True)
 
-        # ২. শুধুমাত্র প্রথম থাম্বনেইল ছবিটি খুঁজে নিয়ে ডাউনলোড করা
+        # শুধুমাত্র প্রথম থাম্বনেইল ছবি ডাউনলোড
         first_image_url = find_first_image_url(post_info, body)
         downloaded_thumb_file = download_single_thumbnail(first_image_url)
 
-        # ৩. ব্রাউজার দিয়ে সেরিতে পোস্ট করা
+        # ব্রাউজার চালনা ও পোস্ট সম্পন্ন করা
         success = post_with_browser(title, body, downloaded_thumb_file, old_post_ids)
 
-        # ৪. অস্থায়ী লোকাল থাম্বনেইল ফাইল মুছে ফেলা
         if downloaded_thumb_file and os.path.exists(downloaded_thumb_file):
             try:
                 os.remove(downloaded_thumb_file)
